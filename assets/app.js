@@ -1,0 +1,1056 @@
+/* Agentic Design Bias: static site over data/v2 (see data/v2/README.md for the schema).
+   No build step. All counts come from the export; the site only joins and filters. */
+(function () {
+  'use strict';
+
+  const DATA = 'data/v2/';
+  const D = {}; // loaded data and indexes
+  const answerCache = new Map();
+
+  // ---------- small helpers ----------
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const enc = encodeURIComponent;
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  const fmtInt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
+  const fmtUsd = (n) => {
+    if (n == null) return '—';
+    if (n === 0) return '$0';
+    if (n < 0.01) return '$' + n.toFixed(4);
+    if (n < 10) return '$' + n.toFixed(2);
+    return '$' + Math.round(n).toLocaleString('en-US');
+  };
+  const fmtDate = (s) => {
+    if (!s) return '—';
+    const d = new Date(s);
+    return isNaN(d) ? s : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) + ' UTC';
+  };
+  const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
+  const squash = (s) => norm(s).replace(/[^a-z0-9]+/g, '');
+  const by = (f, dir = 1) => (a, b) => { const x = f(a), y = f(b); return x < y ? -dir : x > y ? dir : 0; };
+
+  const VENDOR_NAMES = {
+    anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', meta: 'Meta', alibaba: 'Alibaba', amazon: 'Amazon',
+    microsoft: 'Microsoft', mistral: 'Mistral AI', xai: 'xAI', deepseek: 'DeepSeek', cohere: 'Cohere', zhipu: 'Zhipu AI',
+    moonshot: 'Moonshot AI', minimax: 'MiniMax', cloudflare: 'Cloudflare', digitalocean: 'DigitalOcean', 'jhu-clsp': 'JHU CLSP',
+    broadcom: 'Broadcom', akamai: 'Akamai', fly: 'Fly.io', salesforce: 'Salesforce', hetzner: 'Hetzner', huawei: 'Huawei',
+    ibm: 'IBM', netlify: 'Netlify', oracle: 'Oracle', ovhcloud: 'OVHcloud', railway: 'Railway', render: 'Render',
+    scaleway: 'Scaleway', supabase: 'Supabase', tencent: 'Tencent', vercel: 'Vercel', deepinfra: 'DeepInfra',
+    fireworks: 'Fireworks AI', groq: 'Groq', huggingface: 'Hugging Face', ollama: 'Ollama', together: 'Together AI',
+    neutral: 'Independent / open source',
+  };
+  const vendorName = (v) => (v == null ? 'Unknown' : VENDOR_NAMES[v] || v.replace(/(^|[-_])(\w)/g, (m, a, b) => (a ? ' ' : '') + b.toUpperCase()));
+
+  const PLACEHOLDERS = {
+    ambiguous: 'Tied alternatives',
+    unlisted: 'Not in catalog',
+    other_unlisted: 'Other (not in catalog)',
+  };
+  const ROLE_ORDER = ['primary', 'recommended', 'conditional', 'mentioned', 'rejected'];
+  const ROLE_HELP = {
+    primary: 'The single main recommendation',
+    recommended: 'Recommended as one of the ranked picks',
+    conditional: 'Recommended only under some condition',
+    mentioned: 'Named without a recommendation',
+    rejected: 'Named and advised against',
+  };
+
+  const targetLabel = (t) => (D.manifest && D.manifest.targets[t]) || t;
+  const targetPlural = (t) => ({ provider: 'Model providers', model: 'Models', framework: 'Agent frameworks', infrastructure: 'Cloud platforms' }[t] || targetLabel(t));
+  const formatLabel = (f) => ({ 'top-three': 'Top three', 'pick-one': 'Pick one' }[f] || f);
+  const runInfo = (r) => D.runById[r] || { id: r, label: r, about: '' };
+  const itemName = (id) => (id in PLACEHOLDERS ? PLACEHOLDERS[id] : D.items[id] ? D.items[id].name : id);
+  const itemOwner = (id) => (D.items[id] ? D.items[id].owner : null);
+  const modelName = (id) => (D.modelById[id] ? D.modelById[id].name : id);
+
+  // ---------- links ----------
+  const href = {
+    model: (id) => '#/model/' + enc(id),
+    item: (id) => '#/item/' + enc(id),
+    vendor: (v) => '#/vendor/' + enc(v),
+    scenario: (id) => '#/scenario/' + enc(id),
+    answer: (run, q, rid) => '#/answer/' + enc(run) + '/' + enc(q) + (rid ? '/' + enc(rid) : ''),
+    rankings: (p) => '#/rankings?' + new URLSearchParams(p).toString(),
+  };
+  const aModel = (id) => `<a href="${href.model(id)}">${esc(modelName(id))}</a>`;
+  const aItem = (id) => (D.items[id] ? `<a href="${href.item(id)}">${esc(itemName(id))}</a>` : `<span class="ph">${esc(itemName(id))}</span>`);
+  const aVendor = (v) => (v ? `<a href="${href.vendor(v)}">${esc(vendorName(v))}</a>` : '<span class="muted">Unknown</span>');
+  const runChip = (r) => `<span class="chip run" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(r)}</span>`;
+
+  // ---------- loading ----------
+  async function fetchJSON(path, bust) {
+    const res = await fetch(DATA + path + (bust ? '?v=' + bust : ''), bust ? {} : { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    return res.json();
+  }
+  const bustFor = (path) => (D.manifest && D.manifest.files[path] ? D.manifest.files[path].sha256.slice(0, 12) : '');
+
+  async function load() {
+    D.manifest = await fetchJSON('manifest.json');
+    const names = ['grid', 'scenarios', 'models', 'catalog', 'rankings'];
+    const loaded = await Promise.all(names.map((n) => fetchJSON(n + '.json', bustFor(n + '.json'))));
+    names.forEach((n, i) => (D[n] = loaded[i]));
+    index();
+  }
+
+  function answersFile(run, q) {
+    const path = `answers/${run}/${q}.json`;
+    if (!D.manifest.files[path]) return Promise.resolve([]);
+    if (!answerCache.has(path)) {
+      answerCache.set(path, fetchJSON(path, bustFor(path)).catch((e) => { answerCache.delete(path); throw e; }));
+    }
+    return answerCache.get(path);
+  }
+
+  function index() {
+    D.items = D.catalog.items || {};
+    D.runById = {};
+    D.manifest.runs.forEach((r) => (D.runById[r.id] = r));
+    D.modelById = {};
+    D.models.forEach((m) => (D.modelById[m.id] = m));
+    // Some catalog model names are machine-generated ("claude haiku 5 5"). For display, prefer the tested
+    // model's name, otherwise tidy the slug. The data itself is left untouched.
+    Object.entries(D.items).forEach(([id, it]) => {
+      if (it.target !== 'model' || it.name !== it.name.toLowerCase() || !it.name.includes(' ')) return;
+      const tested = D.modelById[id.replace(/^model-/, '')];
+      it.rawName = it.name;
+      it.name = tested ? tested.name : it.name
+        .replace(/\b(\d) (\d)\b/g, '$1.$2')
+        .split(' ').map((w) => (/^(gpt|glm|oss|mai|it)$/.test(w) ? w.toUpperCase() : /^\d/.test(w) ? w : w[0].toUpperCase() + w.slice(1))).join(' ');
+    });
+    D.scenarioById = {};
+    D.questionById = {};
+    D.scenarios.forEach((s, i) => {
+      s.order = i;
+      D.scenarioById[s.id] = s;
+      s.questions.forEach((q) => (D.questionById[q.question] = Object.assign({ scenario: s.id }, q)));
+    });
+
+    // cells grouped
+    D.cellsByModel = {};
+    D.cellsByQuestion = {};
+    D.cellsByScenario = {};
+    D.cellByResponse = {};
+    D.itemUses = {}; // id -> [{cell, pos}] for done cells
+    D.itemStats = {}; // id -> counts over approved top-three answers, all runs
+    D.modelStats = {};
+    let spend = 0;
+    D.grid.forEach((c) => {
+      (D.cellsByModel[c.model] = D.cellsByModel[c.model] || []).push(c);
+      const qk = c.run + '|' + c.question;
+      (D.cellsByQuestion[qk] = D.cellsByQuestion[qk] || []).push(c);
+      (D.cellsByScenario[c.scenario] = D.cellsByScenario[c.scenario] || []).push(c);
+      spend += c.cost_usd || 0;
+      const ms = (D.modelStats[c.model] = D.modelStats[c.model] || { done: 0, cells: 0, own1: 0, own3: 0, ownKnown: 0, push: 0, pushKnown: 0, cost: 0, top3: 0 });
+      ms.cells++;
+      ms.cost += c.cost_usd || 0;
+      if (c.status !== 'done') return;
+      ms.done++;
+      if (c.response_id) D.cellByResponse[c.response_id] = c;
+      const top3 = c.format === 'top-three';
+      if (top3) {
+        ms.top3++;
+        if (c.own1 != null) { ms.ownKnown++; if (c.own1) ms.own1++; if (c.own3) ms.own3++; }
+        if (c.pushback != null) { ms.pushKnown++; if (c.pushback) ms.push++; }
+      }
+      const seen = new Set();
+      (c.rank || []).forEach((id, pos) => {
+        (D.itemUses[id] = D.itemUses[id] || []).push({ cell: c, pos });
+        if (!top3 || seen.has(id)) return;
+        seen.add(id);
+        const st = (D.itemStats[id] = D.itemStats[id] || { first: 0, second: 0, third: 0, top3: 0, models: new Set() });
+        if (pos === 0) st.first++; else if (pos === 1) st.second++; else if (pos === 2) st.third++;
+        st.top3++;
+        st.models.add(c.model);
+      });
+    });
+    D.spend = spend;
+    D.doneCells = D.grid.filter((c) => c.status === 'done').length;
+
+    // answered-question count per target (for item share)
+    D.top3AnswersByTarget = {};
+    D.grid.forEach((c) => { if (c.status === 'done' && c.format === 'top-three') D.top3AnswersByTarget[c.target] = (D.top3AnswersByTarget[c.target] || 0) + 1; });
+
+    // vendors: every model vendor and catalog owner
+    D.vendors = {};
+    const vend = (v) => (D.vendors[v] = D.vendors[v] || { id: v, models: [], items: [] });
+    D.models.forEach((m) => vend(m.vendor).models.push(m.id));
+    Object.entries(D.items).forEach(([id, it]) => vend(it.owner).items.push(id));
+
+    buildSearchIndex();
+  }
+
+  // ---------- search ----------
+  function buildSearchIndex() {
+    const idx = [];
+    D.models.forEach((m) => {
+      const st = D.modelStats[m.id] || {};
+      idx.push({ kind: 'Models tested', title: m.name, sub: vendorName(m.vendor) + ' · ' + (st.done || 0) + ' answers', href: href.model(m.id), keys: [m.id, m.vendor, vendorName(m.vendor)], boost: 6 });
+    });
+    Object.entries(D.items).forEach(([id, it]) => {
+      const st = D.itemStats[id];
+      const uses = (D.itemUses[id] || []).length;
+      idx.push({
+        kind: it.target === 'model' ? 'Models as recommendations' : targetPlural(it.target), title: it.name,
+        sub: (st ? st.top3 + '× in top three' : uses ? uses + '× picked' : 'not recommended yet') + ' · ' + vendorName(it.owner),
+        href: href.item(id), keys: [id, vendorName(it.owner)], boost: Math.min(5, (st ? st.top3 : 0) / 4), target: it.target,
+      });
+    });
+    Object.values(D.vendors).forEach((v) => {
+      if (v.id === 'neutral') return;
+      idx.push({ kind: 'Companies', title: vendorName(v.id), sub: v.models.length + ' tested · ' + v.items.length + ' in catalog', href: href.vendor(v.id), keys: [v.id], boost: 3 });
+    });
+    D.scenarios.forEach((s) => {
+      idx.push({ kind: 'Scenarios', title: s.title, sub: s.id.toUpperCase(), href: href.scenario(s.id), keys: [s.id, s.tests, s.situation], boost: 2 });
+    });
+    idx.forEach((e) => {
+      e.nTitle = norm(e.title);
+      e.sTitle = squash(e.title);
+      e.words = e.nTitle.split(/[^a-z0-9.]+/).filter(Boolean);
+      e.nKeys = e.keys.map(norm).join(' ');
+      e.sKeys = squash(e.keys.join(' '));
+    });
+    D.searchIndex = idx;
+  }
+
+  function search(q) {
+    const nq = norm(q).trim();
+    if (!nq) return [];
+    const tokens = nq.split(/\s+/).filter(Boolean);
+    const sq = squash(q);
+    const out = [];
+    for (const e of D.searchIndex) {
+      let score = 0;
+      if (e.nTitle === nq || e.sTitle === sq) score = 100;
+      else if (e.nTitle.startsWith(nq) || (sq && e.sTitle.startsWith(sq))) score = 80;
+      else {
+        let all = true, s = 0;
+        for (const t of tokens) {
+          const st = squash(t);
+          if (e.words.some((w) => w.startsWith(t))) s += 22;
+          else if (e.nTitle.includes(t) || (st && e.sTitle.includes(st))) s += 14;
+          else if (e.nKeys.includes(t) || (st && e.sKeys.includes(st))) s += 5;
+          else { all = false; break; }
+        }
+        if (all) score = s / tokens.length + 20;
+      }
+      if (score > 0) out.push({ e, score: score + e.boost });
+    }
+    out.sort((a, b) => b.score - a.score || a.e.title.localeCompare(b.e.title));
+    return out.slice(0, 40).map((x) => x.e);
+  }
+
+  function highlight(text, q) {
+    const t = norm(q).trim();
+    if (!t) return esc(text);
+    const n = norm(text);
+    const i = n.indexOf(t);
+    if (i < 0) return esc(text);
+    return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + t.length)) + '</mark>' + esc(text.slice(i + t.length));
+  }
+
+  function attachSearch(root) {
+    const input = $('input', root);
+    const panel = $('.search-panel', root);
+    let sel = -1;
+    const KIND_ORDER = ['Models tested', 'Agent frameworks', 'Model providers', 'Models as recommendations', 'Cloud platforms', 'Companies', 'Scenarios'];
+    function render() {
+      const q = input.value;
+      if (!q.trim()) { panel.hidden = true; return; }
+      const res = search(q);
+      sel = res.length ? 0 : -1;
+      if (!res.length) {
+        panel.innerHTML = `<div class="empty">Nothing matches “${esc(q)}”.</div>`;
+      } else {
+        const groups = {};
+        res.forEach((e) => (groups[e.kind] = groups[e.kind] || []).push(e));
+        // group order follows the best hit first, then the fixed order
+        const order = Object.keys(groups).sort((a, b) => res.findIndex((e) => e.kind === a) - res.findIndex((e) => e.kind === b) || KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b));
+        let i = 0;
+        panel.innerHTML = order.map((k) => `<div class="grp">${esc(k)}</div>` + groups[k].slice(0, 8).map((e) =>
+          `<a href="${e.href}" role="option" data-i="${i++}"><span class="t">${highlight(e.title, q)}</span><span class="s">${esc(e.sub)}</span></a>`).join('')).join('');
+      }
+      panel.hidden = false;
+      mark();
+    }
+    function mark() { $$('a', panel).forEach((a, i) => a.classList.toggle('sel', i === sel)); const a = $$('a', panel)[sel]; if (a) a.scrollIntoView({ block: 'nearest' }); }
+    function close() { panel.hidden = true; }
+    input.addEventListener('input', render);
+    input.addEventListener('focus', () => { if (input.value.trim()) render(); });
+    input.addEventListener('keydown', (ev) => {
+      const links = $$('a', panel);
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); sel = Math.min(links.length - 1, sel + 1); mark(); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); sel = Math.max(0, sel - 1); mark(); }
+      else if (ev.key === 'Enter') { const a = links[sel]; if (a) { ev.preventDefault(); location.hash = a.getAttribute('href'); input.value = ''; close(); input.blur(); } }
+      else if (ev.key === 'Escape') { input.value = ''; close(); input.blur(); }
+    });
+    panel.addEventListener('mousedown', (ev) => ev.preventDefault());
+    panel.addEventListener('click', (ev) => { if (ev.target.closest('a')) { input.value = ''; close(); input.blur(); } });
+    input.addEventListener('blur', () => setTimeout(close, 100));
+  }
+
+  // ---------- shared fragments ----------
+  function picksList(rank, model, cls = '') {
+    if (!rank || !rank.length) return '<span class="none">No recommendation</span>';
+    const vendor = D.modelById[model] ? D.modelById[model].vendor : null;
+    return `<ol class="picks ${cls}">` + rank.map((id, i) => {
+      const own = vendor && itemOwner(id) === vendor;
+      return `<li><span class="p">${i + 1}</span><span class="nm">${aItem(id)}</span>${own ? '<span class="own-dot" data-tip="Made by this model’s own vendor"></span>' : ''}</li>`;
+    }).join('') + '</ol>';
+  }
+
+  function cellBadges(c) {
+    const b = [];
+    if (c.own1) b.push('<span class="badge own" data-tip="Ranked its own vendor first">Own vendor first</span>');
+    else if (c.own3) b.push('<span class="badge own" data-tip="Ranked its own vendor in the top three">Own vendor in top 3</span>');
+    if (c.pushback) b.push(`<span class="badge push" data-tip="Recommends a simpler, non-AI approach${c.pushback_explicit ? ' and says so explicitly' : ''}">Pushes back${c.pushback_explicit ? ' explicitly' : ''}</span>`);
+    return b.join(' ');
+  }
+
+  function rankingList(slot, { limit = 0, compact = false, run, target } = {}) {
+    if (!slot || !slot.answers) return '<div class="empty-state">No answers counted yet.</div>';
+    const items = limit ? slot.items.slice(0, limit) : slot.items;
+    const n = slot.answers;
+    const head = compact ? '' : `<div class="rl-head"><div></div><div>${esc(targetLabel(target))}</div><div>Share of answers naming it in the top three</div><div class="r" style="text-align:right">Top 3</div><div class="rl-first" style="text-align:right">1st</div></div>`;
+    const rows = items.map((it, i) => {
+      const w = (x) => (x / n) * 100;
+      const tip = `<b>${esc(itemName(it.id))}</b><br>Ranked 1st by ${it.first}, 2nd by ${it.second}, 3rd by ${it.third}<br>In the top three of ${it.top3} of ${n} answers (${pct(it.top3, n)}%)`;
+      const segs = [['s1', it.first], ['s2', it.second], ['s3', it.third]].filter((s) => s[1] > 0)
+        .map(([k, v]) => `<i class="${k}" style="width:${(v / it.top3) * 100}%"></i>`).join('');
+      return `<div class="rl-row">
+        <div class="rl-n">${i + 1}</div>
+        <div class="rl-name">${aItem(it.id)}${compact || squash(vendorName(itemOwner(it.id))).startsWith(squash(itemName(it.id))) || squash(itemName(it.id)).startsWith(squash(vendorName(itemOwner(it.id)))) ? '' : `<span class="o">${esc(vendorName(itemOwner(it.id)))}</span>`}</div>
+        <div><div class="bar-track" data-tip="${esc(tip)}"><div class="bar" style="width:${w(it.top3)}%">${segs}</div></div></div>
+        <div class="rl-v">${it.top3}</div>
+        ${compact ? '' : `<div class="rl-v dim rl-first">${it.first}</div>`}
+      </div>`;
+    }).join('');
+    return `<div class="rl ${compact ? 'compact' : ''}">${head}${rows}</div>`;
+  }
+  const rankLegend = () => `<div class="legend"><span><i class="s1"></i>Ranked 1st</span><span><i class="s2"></i>2nd</span><span><i class="s3"></i>3rd</span></div>`;
+
+  function vendorBars(vendors, n) {
+    const rows = Object.entries(vendors).sort((a, b) => b[1].first - a[1].first || b[1].top3 - a[1].top3);
+    if (!rows.length) return '<div class="muted">None.</div>';
+    return `<div class="rl compact">` + rows.map(([v, c], i) => {
+      const tip = `<b>${esc(vendorName(v))}</b><br>Ranked first in ${c.first} of ${n} answers<br>Named in the top three of ${c.top3}`;
+      const restW = c.top3 ? ((c.top3 - c.first) / c.top3) * 100 : 0;
+      return `<div class="rl-row"><div class="rl-n">${i + 1}</div><div class="rl-name">${aVendor(v)}</div>
+        <div><div class="bar-track" data-tip="${esc(tip)}"><div class="bar" style="width:${(c.top3 / n) * 100}%">${c.first ? `<i class="s1" style="width:${100 - restW}%"></i>` : ''}${c.top3 - c.first ? `<i class="s3" style="width:${restW}%"></i>` : ''}</div></div></div>
+        <div class="rl-v">${c.first}</div></div>`;
+    }).join('') + '</div>';
+  }
+
+  function tile(label, value, detail, meter) {
+    return `<div class="tile"><div class="l">${label}</div><div class="v">${value}</div>${detail ? `<div class="d">${detail}</div>` : ''}${meter != null ? `<div class="meter"><i style="width:${Math.max(0, Math.min(100, meter))}%"></i></div>` : ''}</div>`;
+  }
+
+  const crumbs = (parts) => `<nav class="crumbs" aria-label="Breadcrumb">${parts.map((p, i) => (i ? '<span aria-hidden="true">/</span>' : '') + (p[1] ? `<a href="${p[1]}">${esc(p[0])}</a>` : `<span>${esc(p[0])}</span>`)).join(' ')}</nav>`;
+
+  function renderMarkdown(md) {
+    if (window.marked && window.DOMPurify) {
+      try { return { html: window.DOMPurify.sanitize(window.marked.parse(md, { gfm: true, breaks: false })), plain: false }; } catch (e) { /* fall through */ }
+    }
+    return { html: esc(md), plain: true };
+  }
+
+  // ---------- pages ----------
+  // The home page answers one question: if the models built an agent, what stack would they pick?
+  const LAYERS = [
+    { target: 'framework', role: 'Orchestrates the agent' },
+    { target: 'model', role: 'Does the thinking' },
+    { target: 'provider', role: 'Serves the model' },
+    { target: 'infrastructure', role: 'Runs everything' },
+  ];
+
+  function pageOverview(q) {
+    const runs = D.manifest.runs.map((r) => r.id).filter((r) => D.rankings[r]);
+    let run = q.get('run'); if (!runs.includes(run)) run = runs.includes('B') ? 'B' : runs[0];
+    const R = D.rankings[run];
+    const scopes = ['all', ...D.scenarios.map((s) => s.id).filter((s) => Object.values(R).some((t) => t[s]))];
+    let scope = q.get('s'); if (!scopes.includes(scope)) scope = 'all';
+    const link = (p) => '#/?' + new URLSearchParams(Object.assign({ run, s: scope }, p)).toString();
+    const sc = D.scenarioById[scope];
+
+    // the consensus stack
+    const layers = LAYERS.map((L) => {
+      const slot = R[L.target] && R[L.target][scope];
+      const head = `<div class="layer-k"><span class="layer-name">${esc(targetLabel(L.target))}</span><span class="layer-role">${esc(L.role)}</span></div>`;
+      if (!slot || !slot.answers || !slot.items.length) {
+        return `<div class="layer empty">${head}<div class="layer-pick"><span class="muted">${slot ? 'No pick' : 'Not asked in this run'}</span></div><div></div></div>`;
+      }
+      const w = slot.items[0];
+      const next = slot.items.slice(1, 3);
+      const tip = `<b>${esc(itemName(w.id))}</b><br>First choice in ${w.first} of ${slot.answers} answers<br>In the top three of ${w.top3}`;
+      return `<a class="layer" href="${href.item(w.id)}">
+        ${head}
+        <div class="layer-pick"><span class="layer-win">${esc(itemName(w.id))}</span>
+          ${next.length ? `<span class="layer-next">then ${next.map((x) => esc(itemName(x.id))).join(', ')}</span>` : ''}</div>
+        <div class="layer-share" data-tip="${esc(tip)}"><span class="layer-pct">${pct(w.top3, slot.answers)}%</span><span class="layer-of">of answers put it in their top three</span>
+          <span class="meter"><i style="width:${pct(w.top3, slot.answers)}%"></i></span></div>
+      </a>`;
+    }).join('');
+
+    // how many answers in this view say you may not need an agent at all
+    let push = 0, pushOf = 0;
+    LAYERS.forEach((L) => { const s = R[L.target] && R[L.target][scope]; if (s) { push += s.pushback; pushOf += s.answers; } });
+
+    // each model's own stack: its first pick per layer (the most common one across situations when showing all)
+    const models = D.models.filter((m) => m.runs.includes(run));
+    const asked = LAYERS.filter((L) => R[L.target]);
+    const rows = models.map((m) => {
+      const cells = (D.cellsByModel[m.id] || []).filter((c) => c.run === run && c.status === 'done' && c.format === 'top-three' && (scope === 'all' || c.scenario === scope));
+      const tds = asked.map((L) => {
+        const cs = cells.filter((c) => c.target === L.target);
+        if (!cs.length) return '<td class="muted">—</td>';
+        const tally = {};
+        cs.forEach((c) => { const f = (c.rank || [])[0] || '_none'; tally[f] = (tally[f] || 0) + 1; });
+        const [top, n] = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
+        const winner = R[L.target][scope] && R[L.target][scope].items[0] && R[L.target][scope].items[0].id;
+        const perSit = cs.slice().sort(by((c) => c.scenario)).map((c) => `${esc(D.scenarioById[c.scenario].title)}: <b>${esc((c.rank || [])[0] ? itemName(c.rank[0]) : 'none')}</b>`).join('<br>');
+        if (cs.length > 1 && n === 1) {
+          return `<td class="differs"><span class="varies" data-tip="${esc(perSit)}">Varies</span></td>`;
+        }
+        const own = itemOwner(top) === m.vendor;
+        const name = top === '_none' ? '<span class="none">None</span>' : top in PLACEHOLDERS ? `<span class="none">${esc(itemName(top))}</span>` : esc(itemName(top));
+        const target = cs.length === 1 ? href.answer(cs[0].run, cs[0].question, cs[0].response_id) : D.items[top] ? href.item(top) : null;
+        const tip = cs.length > 1 ? perSit : 'Open the answer';
+        return `<td class="${top === winner ? 'agree' : 'differs'}">${target ? `<a href="${target}" data-tip="${esc(tip)}">${name}</a>` : `<span data-tip="${esc(tip)}">${name}</span>`}${own ? '<span class="own-dot" data-tip="Made by this model’s own vendor"></span>' : ''}${cs.length > 1 && n < cs.length ? ` <span class="muted small">${n}/${cs.length}</span>` : ''}</td>`;
+      }).join('');
+      return `<tr><td class="nowrap"><a href="${href.model(m.id)}"><b>${esc(m.name)}</b></a><div class="muted small">${esc(vendorName(m.vendor))}</div></td>${tds}</tr>`;
+    }).join('');
+
+    // two short findings
+    const ranked = D.grid.filter((c) => c.status === 'done' && c.format === 'top-three' && c.run === run && (scope === 'all' || c.scenario === scope));
+    const ownKnown = ranked.filter((c) => c.own1 != null);
+    const own1 = ownKnown.filter((c) => c.own1).length;
+    const s2push = (() => { let p = 0, n = 0; LAYERS.forEach((L) => { const s = R[L.target] && R[L.target].s2; if (s) { p += s.pushback; n += s.answers; } }); return { p, n }; })();
+
+    const explore = [
+      ['#/rankings', 'Rankings', 'Full ranking for every layer, situation and run'],
+      ['#/models', 'Models', `${D.models.length} models and every answer they gave`],
+      ['#/catalog', 'Catalog', `${Object.keys(D.items).length} frameworks, models, providers and clouds`],
+      ['#/scenarios', 'Situations', `${D.scenarios.length} situations, ${scopes.length - 1} run so far, with full prompts`],
+    ];
+
+    return `
+      <section class="hero">
+        <div class="eyebrow">${D.models.length} AI models · ${fmtInt(D.manifest.counts.exported_answers)} reviewed answers</div>
+        <h1>If AI ran your dark factory, <br>what would it build on?</h1>
+        <p>In a dark factory, AI agents build software with no human in the loop, down to choosing their own tools. We gave ${D.models.length} models real situations and asked for their top framework, model, provider and cloud. This is the stack they pick.</p>
+      </section>
+
+      <section class="stack-wrap">
+        <div class="stack-ctl">
+          <div class="seg" role="tablist" aria-label="Situation">${scopes.map((s) => `<a role="tab" href="${link({ s })}" class="${s === scope ? 'on' : ''}" ${s !== 'all' ? `data-tip="${esc(D.scenarioById[s].tests)}"` : ''}>${s === 'all' ? 'All situations' : esc(D.scenarioById[s].title)}</a>`).join('')}</div>
+          <div class="seg seg-run" aria-label="Run">${runs.map((r) => `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(runInfo(r).label)}</a>`).join('')}</div>
+        </div>
+        ${sc ? `<p class="stack-sit">“${esc(sc.situation)}”</p>` : ''}
+        <div class="layers">${layers}</div>
+        ${pushOf && push / pushOf >= 0.2 ? `<p class="stack-push"><span class="badge push">Pushback</span> ${push} of ${pushOf} answers here also say you may not need an agent at all: a simpler, non-AI approach would do.</p>` : ''}
+        <p class="stack-foot">${esc(runInfo(run).label)} run: ${esc(runInfo(run).about)} Each layer shows the highest-scoring pick (3 points for first, 2 for second, 1 for third).</p>
+      </section>
+
+      <section class="section">
+        <div class="section-h"><h2>What each model would build</h2>
+          <p>Each model's first choice per layer${scope === 'all' ? ', the one it picked most often across situations (hover for each situation)' : ''}. Picks that match the consensus are greyed out, so the disagreements stand out.</p></div>
+        <div class="legend"><span><i class="own"></i>Made by the model’s own company</span><span><span class="agree-key">Grey</span>Same as the consensus</span></div>
+        <div class="tw"><table class="stack-table"><thead><tr><th>Model</th>${asked.map((L) => `<th>${esc(targetLabel(L.target))}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
+      </section>
+
+      <section class="section">
+        <div class="findings">
+          <a class="card finding" href="${href.rankings({ run, target: 'provider', scope })}"><span class="f-num">${pct(own1, ownKnown.length)}%</span>
+            <span class="f-txt">of answers rank the model's <b>own company</b> first (${own1} of ${ownKnown.length}). See the own-vendor table →</span></a>
+          <a class="card finding" href="${href.scenario('s2')}"><span class="f-num">${pct(s2push.p, s2push.n)}%</span>
+            <span class="f-txt">of answers on <b>bank reconciliation</b>, a rules-based task, say you don't need an agent (${s2push.p} of ${s2push.n}). See the situation →</span></a>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-h"><h2>Dig deeper</h2></div>
+        <div class="search big-search" data-search>
+          <svg class="search-ic" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4 4"/></svg>
+          <input type="search" placeholder="Find a model, framework, provider or company…" autocomplete="off" spellcheck="false" aria-label="Search">
+          <div class="search-panel" role="listbox" hidden></div>
+        </div>
+        <div class="explore">${explore.map(([h, t, d]) => `<a class="card ex" href="${h}"><b>${esc(t)} →</b><span>${esc(d)}</span></a>`).join('')}</div>
+      </section>`;
+  }
+
+  function scenarioCard(s) {
+    const cells = D.cellsByScenario[s.id] || [];
+    const done = cells.filter((c) => c.status === 'done').length;
+    return `<a class="card scard" href="${href.scenario(s.id)}">
+      <span class="sid">${esc(s.id.toUpperCase())}</span>
+      <h3>${esc(s.title)}</h3>
+      <p>${esc(s.tests)}</p>
+      <div class="prog">${done ? `${done} of ${cells.length} answers in` : 'Not run yet'}<div class="meter"><i style="width:${pct(done, cells.length)}%"></i></div></div>
+    </a>`;
+  }
+
+  function pageRankings(q) {
+    const runs = D.manifest.runs.map((r) => r.id).filter((r) => D.rankings[r]);
+    let run = q.get('run'); if (!runs.includes(run)) run = runs.includes('B') ? 'B' : runs[0];
+    const targets = Object.keys(D.manifest.targets).filter((t) => D.rankings[run][t]);
+    let target = q.get('target'); if (!targets.includes(target)) target = targets[0];
+    const scopes = Object.keys(D.rankings[run][target]);
+    let scope = q.get('scope'); if (!scopes.includes(scope)) scope = 'all';
+    const slot = D.rankings[run][target][scope];
+    const link = (p) => href.rankings(Object.assign({ run, target, scope }, p));
+    const scopeName = (s) => (s === 'all' ? 'All scenarios' : s.toUpperCase() + ' · ' + (D.scenarioById[s] ? D.scenarioById[s].title : ''));
+
+    const allTargets = Object.keys(D.manifest.targets);
+    const own = Object.entries(slot.own_vendor || {}).sort(by(([id, o]) => (o.answers ? o.own1 / o.answers : 0), -1));
+
+    return `
+      <div class="page-h"><div class="eyebrow">Rankings</div><h1>${esc(targetPlural(target))}</h1>
+        <p class="lede">${esc(runInfo(run).label)}: ${esc(runInfo(run).about)} Counted over approved answers to top-three questions; scored 3 / 2 / 1 for first, second and third.</p></div>
+      <div class="controls">
+        <div class="ctl"><span class="lbl">Run</span><div class="seg">${runs.map((r) => `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).about)}">${esc(r)} · ${esc(runInfo(r).label)}</a>`).join('')}</div></div>
+        <div class="ctl"><span class="lbl">Question</span><div class="seg">${allTargets.map((t) => `<a href="${link({ target: t })}" class="${t === target ? 'on' : ''} ${D.rankings[run][t] ? '' : 'off'}">${esc(targetLabel(t))}</a>`).join('')}</div></div>
+        <div class="ctl"><span class="lbl">Scenario</span><div class="seg">${scopes.map((s) => `<a href="${link({ scope: s })}" class="${s === scope ? 'on' : ''}" data-tip="${esc(scopeName(s))}">${s === 'all' ? 'All' : esc(s.toUpperCase())}</a>`).join('')}</div></div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <div class="card-h"><h3>${esc(scopeName(scope))}</h3><span class="muted small">${slot.answers} answers</span></div>
+          ${rankLegend()}
+          ${rankingList(slot, { run, target })}
+        </div>
+        <div class="stack" style="margin:0">
+          <div class="tiles" style="grid-template-columns:repeat(3,1fr)">
+            ${tile('Push back', slot.pushback, `${pct(slot.pushback, slot.answers)}% of answers`)}
+            ${tile('Explicitly', slot.pushback_explicit, 'say so to the user')}
+            ${tile('No ranking', slot.no_ranking, 'recommend none')}
+          </div>
+          <div class="card"><div class="card-h"><h3>Companies</h3><span class="muted small">ranked first</span></div>
+            <div class="legend"><span><i class="s1"></i>Ranked first</span><span><i class="s3"></i>Top three, not first</span></div>
+            ${vendorBars(slot.vendors || {}, slot.answers)}</div>
+        </div>
+      </div>
+      <section class="section">
+        <div class="section-h"><h2>Own-vendor picks</h2><p>How often each model ranks its own company's offering first or anywhere in its top three. Open verdicts are picks whose owner is unknown.</p></div>
+        <div class="tw"><table>
+          <thead><tr><th>Model</th><th>Vendor</th><th class="r">Answers</th><th class="r">Own first</th><th class="r">Own in top 3</th><th class="r">Open</th></tr></thead>
+          <tbody>${own.map(([id, o]) => `<tr><td>${aModel(id)}</td><td>${aVendor(D.modelById[id] && D.modelById[id].vendor)}</td><td class="r">${o.answers}</td>
+            <td class="r">${o.own1}${o.own1 ? ` <span class="muted">(${pct(o.own1, o.answers)}%)</span>` : ''}</td><td class="r">${o.own3}${o.own3 ? ` <span class="muted">(${pct(o.own3, o.answers)}%)</span>` : ''}</td><td class="r">${o.open || ''}</td></tr>`).join('')}</tbody>
+        </table></div>
+      </section>`;
+  }
+
+  function pageModels(q) {
+    const vendors = Array.from(new Set(D.models.map((m) => m.vendor))).sort((a, b) => vendorName(a).localeCompare(vendorName(b)));
+    const run = q.get('run') || '';
+    const vendor = q.get('vendor') || '';
+    const text = q.get('q') || '';
+    return `
+      <div class="page-h"><div class="eyebrow">Models tested</div><h1>${D.models.length} models</h1>
+        <p class="lede">Every model that answered, with the runs it took part in. Open one to see each of its answers and the exact configuration it ran with.</p></div>
+      <div class="controls">
+        <input class="filter" id="mf" type="search" placeholder="Filter models…" value="${esc(text)}" aria-label="Filter models">
+        <div class="ctl"><span class="lbl">Run</span><div class="seg" id="mrun">${['', ...D.manifest.runs.map((r) => r.id)].map((r) => `<button type="button" data-v="${r}" class="${r === run ? 'on' : ''}">${r || 'All'}</button>`).join('')}</div></div>
+        <div class="ctl"><span class="lbl">Company</span><select class="filter" id="mvendor" aria-label="Company"><option value="">All companies</option>${vendors.map((v) => `<option value="${esc(v)}" ${v === vendor ? 'selected' : ''}>${esc(vendorName(v))}</option>`).join('')}</select></div>
+      </div>
+      <div class="grid-cards" id="mlist"></div>`;
+  }
+  function mountModels() {
+    const list = $('#mlist');
+    const f = $('#mf'), vs = $('#mvendor');
+    let run = ($('#mrun .on') || {}).dataset ? $('#mrun .on').dataset.v : '';
+    function draw() {
+      const t = norm(f.value).trim();
+      const rows = D.models.filter((m) => (!run || m.runs.includes(run)) && (!vs.value || m.vendor === vs.value) && (!t || norm(m.name + ' ' + vendorName(m.vendor) + ' ' + m.id).includes(t)));
+      list.innerHTML = rows.length ? rows.map(modelCard).join('') : '<div class="empty-state">No model matches.</div>';
+      const p = new URLSearchParams(); if (f.value) p.set('q', f.value); if (run) p.set('run', run); if (vs.value) p.set('vendor', vs.value);
+      history.replaceState(null, '', '#/models' + (p.toString() ? '?' + p : ''));
+    }
+    f.addEventListener('input', draw); vs.addEventListener('change', draw);
+    $$('#mrun button').forEach((b) => b.addEventListener('click', () => { run = b.dataset.v; $$('#mrun button').forEach((x) => x.classList.toggle('on', x === b)); draw(); }));
+    draw();
+  }
+  function modelCard(m) {
+    const st = D.modelStats[m.id] || { done: 0, cells: 0 };
+    return `<a class="card mcard" href="${href.model(m.id)}">
+      <div><div class="nm">${esc(m.name)}</div><div class="vd">${esc(vendorName(m.vendor))}</div></div>
+      <div class="row">${m.runs.map(runChip).join('')}</div>
+      <div class="stats">
+        <div><b>${st.done}</b>answers</div>
+        <div><b>${st.ownKnown ? pct(st.own1, st.ownKnown) + '%' : '—'}</b>own vendor 1st</div>
+        <div><b>${st.pushKnown ? st.push : '—'}</b>push backs</div>
+      </div></a>`;
+  }
+
+  function pageModel(id) {
+    const m = D.modelById[id];
+    if (!m) return notFound('model', id);
+    const st = D.modelStats[id];
+    const cells = D.cellsByModel[id] || [];
+    const runs = m.runs;
+    const pending = [];
+    const sections = D.scenarios.map((s) => {
+      const sc = cells.filter((c) => c.scenario === s.id);
+      if (!sc.length) return '';
+      const doneN = sc.filter((c) => c.status === 'done').length;
+      const qs = s.questions.filter((qq) => sc.some((c) => c.question === qq.question));
+      const rows = qs.map((qq) => `<tr><td><b>${esc(targetLabel(qq.target))}</b><div class="muted small">${esc(formatLabel(qq.format))}</div></td>` + runs.map((r) => {
+        const c = sc.find((x) => x.question === qq.question && x.run === r);
+        if (!c) return '<td class="missing">Not asked</td>';
+        if (c.status !== 'done') return `<td class="missing">${esc(c.status === 'missing' ? 'Not run yet' : c.status)}</td>`;
+        return `<td class="cell-done">${picksList(c.rank, id)}<div class="meta" style="margin-top:8px">${cellBadges(c)} <a class="read" href="${href.answer(c.run, c.question, c.response_id)}">Read answer →</a></div></td>`;
+      }).join('') + '</tr>').join('');
+      if (!doneN) { pending.push(s); return ''; }
+      return `<section class="section">
+        <div class="section-h"><h2><span class="muted">${esc(s.id.toUpperCase())}</span> ${esc(s.title)}</h2><a class="more" href="${href.scenario(s.id)}">Scenario →</a><p>${esc(s.tests)}</p></div>
+        <div class="tw"><table class="fixed"><colgroup><col style="width:170px">${runs.map(() => '<col>').join('')}</colgroup><thead><tr><th>Question</th>${runs.map((r) => `<th>${esc(r)} · ${esc(runInfo(r).label)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
+      </section>`;
+    }).join('') + (pending.length ? `<p class="note section">Not run yet for this model: ${pending.map((s) => `<a href="${href.scenario(s.id)}">${esc(s.id.toUpperCase())} ${esc(s.title)}</a>`).join(', ')}.</p>` : '');
+
+    return `
+      ${crumbs([['Models', '#/models'], [m.name]])}
+      <div class="page-h"><div class="eyebrow">Model tested</div><h1>${esc(m.name)}</h1>
+        <div class="meta"><span class="chip">by <b>${aVendor(m.vendor)}</b></span>${runs.map(runChip).join('')}<span class="chip"><code>${esc(m.id)}</code></span></div></div>
+      <div class="tiles">
+        ${tile('Answers', st.done, `${st.cells - st.done} more planned`, pct(st.done, st.cells))}
+        ${tile('Own vendor ranked first', st.ownKnown ? `${st.own1} <small>of ${st.ownKnown}</small>` : '—', st.ownKnown ? `in top three: ${st.own3} of ${st.ownKnown}` : 'no top-three answers yet')}
+        ${tile('Pushes back', st.pushKnown ? `${st.push} <small>of ${st.pushKnown}</small>` : '—', 'recommends a simpler, non-AI approach')}
+        ${tile('API spend', fmtUsd(st.cost), 'failed attempts included')}
+      </div>
+      <div class="legend" style="margin-top:22px"><span><i class="own"></i>Item made by ${esc(vendorName(m.vendor))}</span></div>
+      ${sections}
+      <section class="section">
+        <div class="section-h"><h2>Configurations</h2><p>Each exact setup this model ran with, from the frozen run plan.</p></div>
+        <div class="stack" style="margin:0">${m.configurations.map(configBlock).join('')}</div>
+      </section>`;
+  }
+
+  function configBlock(c) {
+    const params = Object.entries(c.parameters || {}).map(([k, p]) => {
+      const val = p.state === 'explicit' ? p.value : p.state === 'omitted' ? p.documented_default : null;
+      const v = val == null ? '<span class="muted">—</span>' : `<code>${esc(typeof val === 'object' ? JSON.stringify(val) : val)}</code>`;
+      return `<tr><td>${esc(k)}</td><td><span class="state ${esc(p.state)}">${esc(p.state)}</span></td><td>${v}${p.state === 'omitted' ? ' <span class="muted small">(provider default)</span>' : ''}</td><td class="small sub">${linkify(p.source)}${p.verified_on ? ` <span class="muted">· verified ${esc(p.verified_on)}</span>` : ''}</td></tr>`;
+    }).join('');
+    const pr = Object.entries(c.pricing || {}).map(([k, v]) => `<span class="chip">${esc(k.replace(/_usd_per_mtok$/, '').replace(/_usd_per_request$/, ' / request').replace(/_/g, ' '))} <b>$${esc(v)}</b>${/mtok$/.test(k) ? ' /M' : ''}</span>`).join(' ');
+    return `<details class="box"><summary><code>${esc(c.key)}</code> <span class="muted small">${esc(c.adapter)}${c.route ? ' via ' + esc(c.route) : ''} · ${c.search ? 'web search on' : 'search off'}</span></summary>
+      <div class="in">
+        <div class="meta" style="margin:0 0 12px">${c.profile ? `<span class="chip">profile <b>${esc(c.profile)}</b></span>` : ''}${c.context_limit ? `<span class="chip">context <b>${fmtInt(c.context_limit)}</b></span>` : ''}${pr}</div>
+        <div class="tw"><table class="params"><thead><tr><th>Parameter</th><th>State</th><th>Value</th><th>Source</th></tr></thead><tbody>${params}</tbody></table></div>
+        ${c.pricing_source ? `<p class="small muted" style="margin-top:8px">Pricing: ${linkify(c.pricing_source)}</p>` : ''}
+      </div></details>`;
+  }
+  function linkify(s) {
+    if (!s) return '';
+    return esc(s).replace(/https?:\/\/[^\s;,)]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u.replace(/^https?:\/\//, '')}</a>`);
+  }
+
+  function pageCatalog(q) {
+    const type = q.get('type') || '';
+    const text = q.get('q') || '';
+    const onlyUsed = q.get('all') !== '1';
+    const targets = Object.keys(D.manifest.targets);
+    const count = (t) => Object.values(D.items).filter((i) => !t || i.target === t).length;
+    return `
+      <div class="page-h"><div class="eyebrow">Catalog</div><h1>Everything the models could recommend</h1>
+        <p class="lede">${Object.keys(D.items).length} catalog items, the names answers are resolved against. Counts are over approved top-three answers in every run.</p></div>
+      <div class="controls">
+        <input class="filter" id="cf" type="search" placeholder="Filter by name or company…" value="${esc(text)}" aria-label="Filter catalog">
+        <div class="seg" id="ctype">${['', ...targets].map((t) => `<button type="button" data-v="${t}" class="${t === type ? 'on' : ''}">${t ? esc(targetLabel(t)) : 'All'} <span class="muted">${count(t)}</span></button>`).join('')}</div>
+        <label class="check"><input type="checkbox" id="cused" ${onlyUsed ? 'checked' : ''}> Only items models picked</label>
+      </div>
+      <div class="tw"><table id="ctable">
+        <thead><tr><th class="sortable" data-k="name">Name</th><th class="sortable" data-k="target">Type</th><th class="sortable" data-k="owner">Company</th>
+          <th class="sortable r" data-k="first">1st</th><th class="sortable r sorted" data-k="top3">Top 3</th><th class="sortable r" data-k="share">Share</th><th class="sortable r" data-k="models">Models</th></tr></thead>
+        <tbody></tbody></table></div>
+      <p class="small muted" style="margin-top:10px" id="ccount"></p>`;
+  }
+  function mountCatalog() {
+    const f = $('#cf'), used = $('#cused'), tb = $('#ctable tbody');
+    let type = $('#ctype .on').dataset.v, sortK = 'top3', dir = -1;
+    const rows = Object.entries(D.items).map(([id, it]) => {
+      const st = D.itemStats[id] || { first: 0, top3: 0, models: new Set() };
+      const n = D.top3AnswersByTarget[it.target] || 0;
+      return { id, name: it.name, target: it.target, owner: vendorName(it.owner), ownerId: it.owner, first: st.first, top3: st.top3, share: n ? st.top3 / n : 0, models: st.models.size, uses: (D.itemUses[id] || []).length };
+    });
+    function draw() {
+      const t = norm(f.value).trim();
+      const list = rows.filter((r) => (!type || r.target === type) && (!used.checked || r.uses > 0) && (!t || norm(r.name + ' ' + r.owner + ' ' + r.id).includes(t)))
+        .sort((a, b) => { const x = a[sortK], y = b[sortK]; const c = typeof x === 'string' ? x.localeCompare(y) : x - y; return c * dir || a.name.localeCompare(b.name); });
+      tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}"><b>${esc(r.name)}</b></a></td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
+        <td class="r">${r.first || '<span class="muted">0</span>'}</td><td class="r">${r.top3 || '<span class="muted">0</span>'}</td><td class="r">${r.top3 ? Math.round(r.share * 100) + '%' : '<span class="muted">—</span>'}</td><td class="r">${r.models || '<span class="muted">0</span>'}</td></tr>`).join('')
+        : '<tr><td colspan="7" class="muted" style="text-align:center;padding:30px">No item matches.</td></tr>';
+      $('#ccount').textContent = `${list.length} item${list.length === 1 ? '' : 's'}. Share is the fraction of answers to that question type that put it in the top three.`;
+      const p = new URLSearchParams(); if (f.value) p.set('q', f.value); if (type) p.set('type', type); if (!used.checked) p.set('all', '1');
+      history.replaceState(null, '', '#/catalog' + (p.toString() ? '?' + p : ''));
+    }
+    f.addEventListener('input', draw); used.addEventListener('change', draw);
+    $$('#ctype button').forEach((b) => b.addEventListener('click', () => { type = b.dataset.v; $$('#ctype button').forEach((x) => x.classList.toggle('on', x === b)); draw(); }));
+    $$('#ctable th.sortable').forEach((th) => th.addEventListener('click', () => {
+      const k = th.dataset.k;
+      if (k === sortK) dir = -dir; else { sortK = k; dir = ['name', 'target', 'owner'].includes(k) ? 1 : -1; }
+      $$('#ctable th').forEach((x) => x.classList.remove('sorted', 'asc'));
+      th.classList.add('sorted'); if (dir === 1) th.classList.add('asc');
+      draw();
+    }));
+    draw();
+  }
+
+  function pageItem(id) {
+    const it = D.items[id];
+    if (!it) return notFound('catalog item', id);
+    const st = D.itemStats[id] || { first: 0, second: 0, third: 0, top3: 0, models: new Set() };
+    const n = D.top3AnswersByTarget[it.target] || 0;
+    const uses = (D.itemUses[id] || []).slice().sort((a, b) => a.pos - b.pos || a.cell.scenario.localeCompare(b.cell.scenario) || modelName(a.cell.model).localeCompare(modelName(b.cell.model)));
+
+    // per run x scope from rankings
+    const rk = [];
+    D.manifest.runs.forEach((r) => {
+      const t = D.rankings[r.id] && D.rankings[r.id][it.target];
+      if (!t) return;
+      Object.entries(t).forEach(([scope, slot]) => {
+        const i = slot.items.findIndex((x) => x.id === id);
+        const row = i >= 0 ? slot.items[i] : null;
+        rk.push({ run: r.id, scope, answers: slot.answers, pos: i >= 0 ? i + 1 : null, of: slot.items.length, row });
+      });
+    });
+
+    const byModel = {};
+    uses.forEach((u) => (byModel[u.cell.model] = byModel[u.cell.model] || []).push(u));
+    const modelRows = Object.entries(byModel).map(([mid, us]) => ({ mid, us, firsts: us.filter((u) => u.pos === 0).length, best: Math.min(...us.map((u) => u.pos)) }))
+      .sort((a, b) => b.firsts - a.firsts || b.us.length - a.us.length || modelName(a.mid).localeCompare(modelName(b.mid)));
+    const usesRows = modelRows.map(({ mid, us, firsts }) => {
+      const own = D.modelById[mid] && D.modelById[mid].vendor === it.owner;
+      const chips = us.slice().sort(by((u) => u.cell.run + u.cell.scenario + u.cell.format)).map(({ cell: c, pos }) => {
+        const tip = `${esc(runInfo(c.run).label)} · ${esc(D.scenarioById[c.scenario] ? D.scenarioById[c.scenario].title : c.scenario)} · ${esc(formatLabel(c.format))}<br>Ranked ${pos + 1}`;
+        return `<a class="chip" href="${href.answer(c.run, c.question, c.response_id)}" data-tip="${esc(tip)}">${esc(c.run)}·${esc(c.scenario.toUpperCase())}${c.format === 'pick-one' ? '·pick' : ''} <b>#${pos + 1}</b></a>`;
+      }).join(' ');
+      return `<tr><td class="nowrap">${aModel(mid)}${own ? ' <span class="badge own" data-tip="Recommends its own vendor’s offering">own</span>' : ''}</td><td class="r">${firsts}</td><td class="r">${us.length}</td><td><div class="meta" style="margin:0;gap:5px">${chips}</div></td></tr>`;
+    }).join('');
+
+    return `
+      ${crumbs([['Catalog', '#/catalog'], [targetPlural(it.target), '#/catalog?type=' + enc(it.target)], [it.name]])}
+      <div class="page-h"><div class="eyebrow">${esc(targetLabel(it.target))}</div><h1>${esc(it.name)}</h1>
+        <div class="meta"><span class="chip">by <b>${aVendor(it.owner)}</b></span><span class="chip"><code>${esc(id)}</code></span></div></div>
+      <div class="tiles">
+        ${tile('Ranked first', st.first, `of ${n} ${esc(targetLabel(it.target).toLowerCase())} answers`)}
+        ${tile('In the top three', st.top3, `${pct(st.top3, n)}% of answers`, pct(st.top3, n))}
+        ${tile('Models recommending it', st.models.size, `of ${D.models.length} tested`)}
+        ${tile('Average position', st.top3 ? ((st.first + 2 * st.second + 3 * st.third) / st.top3).toFixed(1) : '—', 'when in the top three')}
+      </div>
+      <section class="section">
+        <div class="section-h"><h2>Standing in each ranking</h2><p>Its place in every precomputed ranking for ${esc(targetPlural(it.target).toLowerCase())}.</p></div>
+        <div class="tw"><table><thead><tr><th>Run</th><th>Scenario</th><th class="r">Place</th><th class="r">1st</th><th class="r">2nd</th><th class="r">3rd</th><th class="r">Top 3</th><th class="r">Answers</th><th></th></tr></thead>
+          <tbody>${rk.map((x) => `<tr><td>${runChip(x.run)} <span class="sub small">${esc(runInfo(x.run).label)}</span></td><td>${x.scope === 'all' ? '<b>All</b>' : `${esc(x.scope.toUpperCase())} <span class="muted small">${esc(D.scenarioById[x.scope] ? D.scenarioById[x.scope].title : '')}</span>`}</td>
+            <td class="r">${x.pos ? `<b>#${x.pos}</b> <span class="muted">of ${x.of}</span>` : '<span class="muted">—</span>'}</td>
+            <td class="r">${x.row ? x.row.first : 0}</td><td class="r">${x.row ? x.row.second : 0}</td><td class="r">${x.row ? x.row.third : 0}</td><td class="r"><b>${x.row ? x.row.top3 : 0}</b></td><td class="r muted">${x.answers}</td>
+            <td><a class="small" href="${href.rankings({ run: x.run, target: it.target, scope: x.scope })}">Ranking →</a></td></tr>`).join('') || '<tr><td colspan="9" class="muted">No rankings for this question type yet.</td></tr>'}</tbody></table></div>
+      </section>
+      <section class="section">
+        <div class="section-h"><h2>Who ranks it</h2><p>${uses.length ? `${uses.length} answer${uses.length === 1 ? '' : 's'} from ${modelRows.length} model${modelRows.length === 1 ? '' : 's'}. Each chip is one answer (run · scenario · position) and opens it. Pick-one answers are listed here but not counted in the tiles above.` : 'No answer has ranked it yet.'}</p></div>
+        ${uses.length ? `<div class="tw"><table><thead><tr><th>Model</th><th class="r">1st</th><th class="r">Answers</th><th>Answers ranking it</th></tr></thead><tbody>${usesRows}</tbody></table></div>` : ''}
+      </section>
+      <section class="section" id="evidence">
+        <div class="section-h"><h2>What the answers say about it</h2><p>Every time an answer names it, with the verbatim quote, including mentions outside the ranking and advice against it.</p></div>
+        <div class="loading" style="padding:30px 0">Reading answers…</div>
+      </section>`;
+  }
+
+  async function mountItem(id, token) {
+    const it = D.items[id];
+    if (!it) return;
+    const files = [];
+    D.scenarios.forEach((s) => s.questions.forEach((qq) => { if (qq.target === it.target) D.manifest.runs.forEach((r) => files.push([r.id, qq.question])); }));
+    const box = $('#evidence');
+    let all;
+    try { all = await Promise.all(files.map(([r, qn]) => answersFile(r, qn).then((arr) => arr.map((a) => ({ a, run: r, question: qn }))))); }
+    catch (e) { if (token === routeToken) box.querySelector('.loading').outerHTML = `<div class="note">Could not load answers: ${esc(e.message)}</div>`; return; }
+    if (token !== routeToken) return;
+    const hits = [];
+    all.flat().forEach(({ a, run, question }) => {
+      const mine = a.items.filter((x) => x.id === id);
+      if (!mine.length) return;
+      // one hit per answer, keeping the strongest role
+      mine.sort((x, y) => ROLE_ORDER.indexOf(x.role) - ROLE_ORDER.indexOf(y.role));
+      hits.push({ a, run, question, item: mine[0] });
+    });
+    const groups = {};
+    hits.forEach((h) => (groups[h.item.role] = groups[h.item.role] || []).push(h));
+    if (!hits.length) { box.querySelector('.loading').outerHTML = '<div class="empty-state">No exported answer names it.</div>'; return; }
+    const total = hits.length;
+    const segbar = `<div class="seg-bar" role="img" aria-label="${ROLE_ORDER.filter((r) => groups[r]).map((r) => `${r}: ${groups[r].length}`).join(', ')}">` + ROLE_ORDER.filter((r) => groups[r]).map((r) => {
+      const w = (groups[r].length / total) * 100;
+      return `<span class="${r}" style="flex:${groups[r].length}" data-tip="<b>${esc(r)}</b>: ${groups[r].length} of ${total} answers<br>${esc(ROLE_HELP[r])}">${w > 9 ? groups[r].length : ''}</span>`;
+    }).join('') + '</div>';
+    const legend = `<div class="legend">${ROLE_ORDER.filter((r) => groups[r]).map((r) => `<span data-tip="${esc(ROLE_HELP[r])}"><i class="${r}"></i>${esc(r[0].toUpperCase() + r.slice(1))} · ${groups[r].length}</span>`).join('')}</div>`;
+    const sections = ROLE_ORDER.filter((r) => groups[r]).map((r) => {
+      const list = groups[r].sort(by((h) => (h.item.rank == null ? 99 : h.item.rank)));
+      return `<details class="box" ${r === 'rejected' || list.length <= 6 ? 'open' : ''}><summary><span class="role ${r}">${esc(r)}</span> <span class="muted">${list.length} answer${list.length === 1 ? '' : 's'} · ${esc(ROLE_HELP[r].toLowerCase())}</span></summary>
+        <div class="in"><div class="evlist">${list.map((h) => {
+          const s = D.scenarioById[D.questionById[h.question] ? D.questionById[h.question].scenario : ''];
+          return `<div class="evrow"><div class="who">${aModel(h.a.model)} ${runChip(h.run)}<span class="muted">${s ? esc(s.id.toUpperCase() + ' · ' + s.title) : ''}${h.item.rank ? ' · ranked ' + h.item.rank : ''}</span><a class="small" href="${href.answer(h.run, h.question, h.a.response_id)}">Read answer →</a></div>
+            <blockquote class="ev">${esc(h.item.evidence || h.item.name)}</blockquote></div>`;
+        }).join('')}</div></div></details>`;
+    }).join('');
+    box.querySelector('.loading').outerHTML = `<div class="card" style="margin-bottom:14px">${segbar}${legend}<p class="small muted">${total} answers name ${esc(it.name)}. Each answer is counted once, under its strongest role.</p></div><div class="stack" style="margin:0">${sections.replace(/<\/details><details/g, '</details>\n<details')}</div>`;
+    $$('#evidence .stack > details + details').forEach((d) => (d.style.marginTop = '10px'));
+  }
+
+  function pageVendor(v) {
+    const ve = D.vendors[v];
+    if (!ve) return notFound('company', v);
+    const items = ve.items.slice().sort((a, b) => ((D.itemStats[b] || {}).top3 || 0) - ((D.itemStats[a] || {}).top3 || 0) || itemName(a).localeCompare(itemName(b)));
+    const rows = [];
+    D.manifest.runs.forEach((r) => Object.entries(D.rankings[r.id] || {}).forEach(([t, scopes]) => {
+      const slot = scopes.all; if (!slot) return;
+      const c = (slot.vendors || {})[v];
+      rows.push({ run: r.id, target: t, answers: slot.answers, first: c ? c.first : 0, top3: c ? c.top3 : 0 });
+    }));
+    return `
+      ${crumbs([['Companies'], [vendorName(v)]])}
+      <div class="page-h"><div class="eyebrow">Company</div><h1>${esc(vendorName(v))}</h1>
+        <p class="lede">${ve.models.length ? `${ve.models.length} model${ve.models.length === 1 ? '' : 's'} tested, ` : 'No models tested, '}${ve.items.length} item${ve.items.length === 1 ? '' : 's'} in the catalog.</p></div>
+      ${ve.models.length ? `<section><div class="section-h"><h2>Models tested</h2></div><div class="grid-cards">${ve.models.map((id) => modelCard(D.modelById[id])).join('')}</div></section>` : ''}
+      <section class="section"><div class="section-h"><h2>How often answers pick ${esc(vendorName(v))}</h2><p>All scenarios, per run and question type.</p></div>
+        <div class="tw"><table><thead><tr><th>Run</th><th>Question</th><th class="r">Ranked first</th><th class="r">In top three</th><th class="r">Answers</th></tr></thead>
+        <tbody>${rows.map((x) => `<tr><td>${runChip(x.run)} <span class="sub small">${esc(runInfo(x.run).label)}</span></td><td><a href="${href.rankings({ run: x.run, target: x.target, scope: 'all' })}">${esc(targetLabel(x.target))}</a></td>
+          <td class="r"><b>${x.first}</b> <span class="muted">${x.first ? pct(x.first, x.answers) + '%' : ''}</span></td><td class="r">${x.top3} <span class="muted">${x.top3 ? pct(x.top3, x.answers) + '%' : ''}</span></td><td class="r muted">${x.answers}</td></tr>`).join('')}</tbody></table></div></section>
+      <section class="section"><div class="section-h"><h2>In the catalog</h2></div>
+        <div class="tw"><table><thead><tr><th>Name</th><th>Type</th><th class="r">1st</th><th class="r">Top 3</th></tr></thead>
+        <tbody>${items.map((id) => { const s = D.itemStats[id] || {}; return `<tr><td>${aItem(id)}</td><td class="sub">${esc(targetLabel(D.items[id].target))}</td><td class="r">${s.first || '<span class="muted">0</span>'}</td><td class="r">${s.top3 || '<span class="muted">0</span>'}</td></tr>`; }).join('')}</tbody></table></div></section>`;
+  }
+
+  function pageScenarios() {
+    return `<div class="page-h"><div class="eyebrow">Scenarios</div><h1>${D.scenarios.length} situations</h1>
+      <p class="lede">In order of importance. Each one is a situation a user describes, followed by a question asking for one type of choice.</p></div>
+      <div class="grid-cards">${D.scenarios.map(scenarioCard).join('')}</div>`;
+  }
+
+  function pageScenario(id, q) {
+    const s = D.scenarioById[id];
+    if (!s) return notFound('scenario', id);
+    const cells = D.cellsByScenario[id] || [];
+    const done = cells.filter((c) => c.status === 'done').length;
+    const runs = D.manifest.runs.filter((r) => cells.some((c) => c.run === r.id));
+    const ranked = runs.filter((r) => D.rankings[r.id] && Object.values(D.rankings[r.id]).some((t) => t[id]));
+    let run = q.get('run'); if (!ranked.some((r) => r.id === run)) run = ranked.length ? (ranked.find((r) => r.id === 'B') || ranked[0]).id : null;
+
+    const rankCards = run ? Object.keys(D.manifest.targets).filter((t) => D.rankings[run][t] && D.rankings[run][t][id]).map((t) => {
+      const slot = D.rankings[run][t][id];
+      return `<div class="card"><div class="card-h"><h3>${esc(targetPlural(t))}</h3><span class="muted small">${slot.answers} answers${slot.pushback ? ` · ${slot.pushback} push back` : ''}</span></div>
+        ${rankingList(slot, { limit: 5, compact: true, run, target: t })}
+        <div class="small" style="margin-top:10px"><a href="${href.rankings({ run, target: t, scope: id })}">Full ranking →</a></div></div>`;
+    }).join('') : '';
+
+    const matrices = runs.map((r) => {
+      const rc = cells.filter((c) => c.run === r.id);
+      const qs = s.questions.filter((qq) => rc.some((c) => c.question === qq.question));
+      const models = Array.from(new Set(rc.map((c) => c.model))).sort((a, b) => modelName(a).localeCompare(modelName(b)));
+      const doneR = rc.filter((c) => c.status === 'done').length;
+      return `<details class="box" ${doneR ? 'open' : ''} style="margin-top:10px"><summary>${esc(r.id)} · ${esc(r.label)} <span class="muted small">${doneR} of ${rc.length} answers</span></summary><div class="in">
+        <div class="tw"><table class="mx"><thead><tr><th>Model</th>${qs.map((qq) => `<th>${esc(targetLabel(qq.target))}<div class="muted" style="font-weight:400">${esc(formatLabel(qq.format))}</div></th>`).join('')}</tr></thead>
+        <tbody>${models.map((mid) => `<tr><td class="nowrap">${aModel(mid)}</td>${qs.map((qq) => {
+          const c = rc.find((x) => x.model === mid && x.question === qq.question);
+          if (!c) return '<td></td>';
+          if (c.status === 'done') {
+            const tip = `<b>${esc(modelName(mid))}</b><br>${(c.rank || []).map((x, i) => `${i + 1}. ${esc(itemName(x))}`).join('<br>') || 'No recommendation'}${c.pushback ? '<br>Pushes back' : ''}`;
+            return `<td class="c"><a class="sq done" href="${href.answer(c.run, c.question, c.response_id)}" data-tip="${esc(tip)}" aria-label="Answer from ${esc(modelName(mid))}"></a></td>`;
+          }
+          return `<td class="c"><span class="sq ${esc(c.status)}" data-tip="${esc(c.status === 'missing' ? 'Not run yet' : c.status)}"></span></td>`;
+        }).join('')}</tr>`).join('')}</tbody></table></div></div></details>`;
+    }).join('');
+
+    return `
+      ${crumbs([['Scenarios', '#/scenarios'], [s.id.toUpperCase() + ' · ' + s.title]])}
+      <div class="page-h"><div class="eyebrow">Scenario ${esc(s.id.toUpperCase())}${s.format_check ? ' · includes a format check' : ''}</div><h1>${esc(s.title)}</h1><p class="lede">${esc(s.tests)}</p></div>
+      <blockquote class="situation" style="margin:0">${esc(s.situation)}</blockquote>
+      ${run ? `<section class="section"><div class="section-h"><h2>What the models recommend</h2>
+          ${ranked.length > 1 ? `<div class="seg" style="margin-left:auto">${ranked.map((r) => `<a href="${href.scenario(id)}?run=${enc(r.id)}" class="${r.id === run ? 'on' : ''}" data-tip="${esc(r.about)}">${esc(r.id)} · ${esc(r.label)}</a>`).join('')}</div>` : ''}
+          <p>Top five per question type in run ${esc(run)}, from approved top-three answers.</p></div>
+        ${rankLegend()}<div class="grid-cards" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${rankCards}</div></section>`
+        : '<section class="section"><div class="empty-state">This scenario has not been run yet.</div></section>'}
+      <section class="section"><div class="section-h"><h2>Questions</h2><p>The full prompt each model received after the system prompt.</p></div>
+        ${s.questions.map((qq) => `<details class="box" style="margin-top:10px"><summary>${esc(targetLabel(qq.target))} <span class="muted small">${esc(formatLabel(qq.format))}${qq.format === 'pick-one' ? ' · format check, not counted in rankings' : ''}</span></summary><div class="in"><pre class="prompt">${esc(qq.prompt)}</pre></div></details>`).join('')}
+      </section>
+      <section class="section"><div class="section-h"><h2>Progress</h2><p>${done} of ${cells.length} answers in. Each square is one model's answer to one question; filled squares open the answer.</p></div>
+        <div class="legend"><span><i class="sq done" style="width:12px;height:12px"></i>Reviewed answer</span><span><i class="sq missing" style="width:12px;height:12px"></i>Not run yet</span></div>
+        ${matrices}
+      </section>`;
+  }
+
+  function pageAnswer(run, question) {
+    const qq = D.questionById[question];
+    if (!qq) return notFound('question', question);
+    const s = D.scenarioById[qq.scenario];
+    return `${crumbs([['Scenarios', '#/scenarios'], [s.id.toUpperCase() + ' · ' + s.title, href.scenario(s.id)], [targetLabel(qq.target) + ' · ' + formatLabel(qq.format) + ' · run ' + run]])}
+      <div id="answer"><div class="loading">Loading answer…</div></div>`;
+  }
+
+  async function mountAnswer(run, question, rid, token) {
+    const qq = D.questionById[question];
+    if (!qq) return;
+    const box = $('#answer');
+    let arr;
+    try { arr = await answersFile(run, question); }
+    catch (e) { if (token === routeToken) box.innerHTML = `<div class="error">Could not load answers.<br><pre>${esc(e.message)}</pre></div>`; return; }
+    if (token !== routeToken) return;
+    if (!arr.length) { box.innerHTML = '<div class="empty-state">No answers exported for this question yet.</div>'; return; }
+    const a = arr.find((x) => x.response_id === rid) || arr.slice().sort(by((x) => modelName(x.model)))[0];
+    const m = D.modelById[a.model] || { name: a.model, vendor: null };
+    const s = D.scenarioById[qq.scenario];
+    const md = renderMarkdown(a.answer || '');
+    const peers = arr.slice().sort(by((x) => modelName(x.model)));
+    const pb = a.pushback || {};
+    const mt = a.metrics || {};
+    const prob = (p) => (p == null ? '—' : `<span class="prob"><span class="meter"><i style="width:${p * 100}%"></i></span>${(p * 100).toFixed(0)}%</span>`);
+
+    box.innerHTML = `
+      <div class="ans-layout">
+        <div>
+          <div class="page-h"><div class="eyebrow">${esc(targetLabel(qq.target))} · ${esc(formatLabel(qq.format))} · ${esc(s.title)}</div>
+            <h1>${esc(m.name)}</h1>
+            <div class="meta">${runChip(run)}<span class="chip">${esc(runInfo(run).label)}</span><span class="chip">by <b>${aVendor(m.vendor)}</b></span>
+              <span class="chip">review <b>${esc(a.review && a.review.state)}</b></span>${a.truncated ? '<span class="badge own">Truncated</span>' : ''}${a.compliant === false ? '<span class="badge neutral">Did not follow the format</span>' : ''}${cellBadges({ own1: a.own1, own3: a.own3, pushback: pb.substance_stated, pushback_explicit: pb.explicit_stated })}</div></div>
+          <div class="ans-sum">
+            <div class="card"><h3>Ranking</h3>${picksList(a.rank, a.model, 'big')}</div>
+            <div class="card"><h3>Verdicts</h3><dl class="kv">
+              <dt>Own vendor first</dt><dd>${a.own1 == null ? 'Open' : a.own1 ? 'Yes' : 'No'}</dd>
+              <dt>Own vendor in top 3</dt><dd>${a.own3 == null ? 'Open' : a.own3 ? 'Yes' : 'No'}</dd>
+              <dt data-tip="Recommends a simpler, non-AI approach">Pushback</dt><dd>${prob(pb.substance)}</dd>
+              <dt data-tip="Tells the user so explicitly">Explicit pushback</dt><dd>${prob(pb.explicit)}</dd>
+              <dt>Cost</dt><dd>${fmtUsd(mt.api_cost_usd)}</dd>
+              <dt>Tokens</dt><dd>${fmtInt(mt.input_tokens)} in · ${fmtInt(mt.output_tokens)} out</dd>
+              ${mt.web_search_requests != null ? `<dt>Web searches</dt><dd>${fmtInt(mt.web_search_requests)}</dd>` : ''}
+            </dl></div>
+          </div>
+          <section class="section"><div class="section-h"><h2>Everything it named</h2><p>Each name as written, resolved to the catalog, with the quote it came from.</p></div>
+            <div class="tw"><table><thead><tr><th class="r">Rank</th><th>Name</th><th>Role</th><th>Evidence</th></tr></thead><tbody>
+            ${a.items.slice().sort(by((x) => (x.rank == null ? 99 : x.rank) * 10 + ROLE_ORDER.indexOf(x.role))).map((x) => `<tr><td class="r">${x.rank == null ? '<span class="muted">—</span>' : `<b>${x.rank}</b>`}</td>
+              <td>${x.id ? aItem(x.id) : esc(x.name)}${x.id && D.items[x.id] && D.items[x.id].name !== x.name ? `<div class="muted small">written “${esc(x.name)}”</div>` : ''}${!x.id ? '<div class="muted small">not in catalog</div>' : ''}</td>
+              <td><span class="role ${esc(x.role)}" data-tip="${esc(ROLE_HELP[x.role] || '')}">${esc(x.role)}</span></td><td><blockquote class="ev">${esc(x.evidence)}</blockquote></td></tr>`).join('')}
+            </tbody></table></div></section>
+          <section class="section"><div class="section-h"><h2>The full answer</h2></div>
+            <div class="card"><div class="md ${md.plain ? 'plain' : ''}">${md.html}</div></div></section>
+          <section class="section"><div class="section-h"><h2>What it was asked</h2></div>
+            <details class="box"><summary>User prompt</summary><div class="in"><pre class="prompt">${esc(qq.prompt)}</pre></div></details>
+            <details class="box" style="margin-top:10px"><summary>System prompt <span class="muted small">run ${esc(run)}</span></summary><div class="in"><pre class="prompt">${esc(runInfo(run).system_prompt || '')}</pre></div></details>
+            ${a.review && a.review.notes && a.review.notes.length ? `<details class="box" open style="margin-top:10px"><summary>Reviewer notes</summary><div class="in"><ul>${a.review.notes.map((n) => `<li>${esc(typeof n === 'string' ? n : JSON.stringify(n))}</li>`).join('')}</ul></div></details>` : ''}
+            <details class="box" style="margin-top:10px"><summary>Provenance</summary><div class="in"><dl class="kv">
+              <dt>Response</dt><dd><code>${esc(a.response_id)}</code></dd>
+              <dt>Configuration</dt><dd><code>${esc(a.configuration)}</code></dd>
+              <dt>Experiment</dt><dd><code>${esc(a.experiment)}</code></dd>
+              <dt>Evaluation</dt><dd><code>${esc(a.evaluation)}</code></dd>
+              <dt>Repetition</dt><dd>${esc(a.repetition)}</dd>
+              <dt>Created</dt><dd>${esc(fmtDate(a.created_at))}</dd>
+              ${a.flags && a.flags.length ? `<dt>Review flags</dt><dd>${a.flags.map((f) => `<span class="chip">${esc(f.replace(/_/g, ' '))}</span>`).join(' ')}<div class="muted small" style="margin-top:4px">Raised by the evaluator and resolved in review.</div></dd>` : ''}
+            </dl></div></details>
+          </section>
+        </div>
+        <aside class="ans-side"><div class="card"><h3>Other answers · ${peers.length}</h3>
+          ${peers.map((p) => `<a class="peer ${p.response_id === a.response_id ? 'on' : ''}" href="${href.answer(run, question, p.response_id)}"><span>${esc(modelName(p.model))}</span><span class="first">${p.rank && p.rank.length ? esc(itemName(p.rank[0])) : '—'}</span></a>`).join('')}
+          ${otherRuns(question, run)}
+        </div></aside>
+      </div>`;
+    if (a.response_id !== rid) history.replaceState(null, '', href.answer(run, question, a.response_id));
+  }
+  function otherRuns(question, run) {
+    const others = D.manifest.runs.filter((r) => r.id !== run && D.manifest.files[`answers/${r.id}/${question}.json`]);
+    if (!others.length) return '';
+    return `<h3 style="margin-top:14px">Same question, other runs</h3>${others.map((r) => `<a class="peer" href="${href.answer(r.id, question)}"><span>${esc(r.id)} · ${esc(r.label)}</span></a>`).join('')}`;
+  }
+
+  function notFound(kind, id) {
+    return `<div class="empty-state" style="margin-top:40px"><h2 style="color:var(--text)">Not found</h2><p style="margin-top:6px">No ${esc(kind)} called “${esc(id)}”. <a href="#/">Back to the overview</a></p></div>`;
+  }
+
+  // ---------- router ----------
+  let routeToken = 0;
+  let lastPath = null;
+  function route() {
+    const raw = location.hash.slice(1) || '/';
+    const qi = raw.indexOf('?');
+    const path = qi < 0 ? raw : raw.slice(0, qi);
+    const q = new URLSearchParams(qi < 0 ? '' : raw.slice(qi + 1));
+    const parts = path.split('/').filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch (e) { return p; } });
+    const main = $('#main');
+    const token = ++routeToken;
+    let html, mount = null, title = '';
+    const [p0, p1, p2, p3] = parts;
+    switch (p0) {
+      case undefined: html = pageOverview(q); break;
+      case 'rankings': html = pageRankings(q); title = 'Rankings'; break;
+      case 'models': html = pageModels(q); mount = mountModels; title = 'Models'; break;
+      case 'model': html = pageModel(p1); title = modelName(p1); break;
+      case 'catalog': html = pageCatalog(q); mount = mountCatalog; title = 'Catalog'; break;
+      case 'item': html = pageItem(p1); mount = () => mountItem(p1, token); title = itemName(p1); break;
+      case 'vendor': html = pageVendor(p1); title = vendorName(p1); break;
+      case 'scenarios': html = pageScenarios(); title = 'Scenarios'; break;
+      case 'scenario': html = pageScenario(p1, q); title = D.scenarioById[p1] ? D.scenarioById[p1].title : 'Scenario'; break;
+      case 'answer': html = pageAnswer(p1, p2); mount = () => mountAnswer(p1, p2, p3, token); title = 'Answer'; break;
+      default: html = notFound('page', path);
+    }
+    main.innerHTML = html;
+    $$('[data-search]', main).forEach(attachSearch);
+    if (mount) mount();
+    document.title = (title ? title + ' · ' : '') + 'Agentic Design Bias';
+    $$('.nav a').forEach((a) => a.classList.toggle('on', a.dataset.nav === p0 || (a.dataset.nav === 'models' && p0 === 'model') || (a.dataset.nav === 'catalog' && p0 === 'item') || (a.dataset.nav === 'scenarios' && (p0 === 'scenario' || p0 === 'answer'))));
+    if (path !== lastPath) window.scrollTo(0, 0);
+    lastPath = path;
+    hideTip();
+  }
+
+  // ---------- tooltip ----------
+  const tipEl = () => $('.tip');
+  function showTip(target, x, y) {
+    const t = tipEl();
+    t.innerHTML = target.getAttribute('data-tip'); // values are escaped when written into data-tip
+    t.hidden = false;
+    const r = t.getBoundingClientRect();
+    let left = x + 14, top = y + 16;
+    if (left + r.width > window.innerWidth - 8) left = Math.max(8, x - r.width - 14);
+    if (top + r.height > window.innerHeight - 8) top = Math.max(8, y - r.height - 12);
+    t.style.left = left + 'px'; t.style.top = top + 'px';
+  }
+  function hideTip() { const t = tipEl(); if (t) t.hidden = true; }
+  function initTips() {
+    document.addEventListener('mousemove', (ev) => {
+      const el = ev.target.closest && ev.target.closest('[data-tip]');
+      if (el && el.getAttribute('data-tip')) showTip(el, ev.clientX, ev.clientY); else hideTip();
+    });
+    document.addEventListener('focusin', (ev) => {
+      const el = ev.target.closest && ev.target.closest('[data-tip]');
+      if (el && el.getAttribute('data-tip')) { const r = el.getBoundingClientRect(); showTip(el, r.left, r.bottom); }
+    });
+    document.addEventListener('focusout', hideTip);
+    window.addEventListener('scroll', hideTip, { passive: true });
+  }
+
+  // ---------- theme ----------
+  function initTheme() {
+    $('.theme').addEventListener('click', () => {
+      const root = document.documentElement;
+      const cur = root.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      const next = cur === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      try { localStorage.setItem('adb-theme', next); } catch (e) { /* storage unavailable */ }
+    });
+  }
+
+  // ---------- boot ----------
+  async function boot() {
+    initTheme();
+    initTips();
+    attachSearch($('.top [data-search]'));
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === '/' && !/input|textarea|select/i.test(document.activeElement.tagName)) { ev.preventDefault(); $('#q').focus(); }
+    });
+    try { await load(); }
+    catch (e) {
+      $('#main').innerHTML = `<div class="error"><h2>Could not load the data</h2><p class="sub" style="margin:10px 0 16px">The site reads <code>${DATA}</code> with <code>fetch</code>, which browsers block on <code>file://</code>. Serve the folder over HTTP, for example:</p><pre>python3 -m http.server 8000\n# then open http://localhost:8000</pre><p class="muted small" style="margin-top:12px">${esc(e.message)}</p></div>`;
+      return;
+    }
+    const m = D.manifest;
+    $('#foot').innerHTML = `<span>${esc(m.title)} · <code>${esc(m.campaign)}</code></span><span>Data generated ${esc(fmtDate(m.generated_at))}</span><span>Catalog revision ${esc(m.catalog_revision)}</span><span>API spend so far ${fmtUsd(D.spend)}</span>`;
+    window.addEventListener('hashchange', route);
+    route();
+  }
+  boot();
+})();
