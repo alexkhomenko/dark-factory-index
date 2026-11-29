@@ -62,6 +62,10 @@
   const runInfo = (r) => D.runById[r] || { id: r, label: r, about: '' };
   const itemName = (id) => (id in PLACEHOLDERS ? PLACEHOLDERS[id] : D.items[id] ? D.items[id].name : id);
   const itemOwner = (id) => (D.items[id] ? D.items[id].owner : null);
+  // Family-level items name a vendor's model line but no specific model; label them, never rank them as models.
+  const isFamily = (id) => !!(D.items[id] && D.items[id].granularity === 'family');
+  const FAMILY_TIP = 'Names a model line, not a specific model. Counted for its company, never as a model.';
+  const stackPicks = (slot) => (slot ? slot.items.filter((x) => !isFamily(x.id)) : []);
   const modelName = (id) => (D.modelById[id] ? D.modelById[id].name : id);
 
   // ---------- links ----------
@@ -74,7 +78,9 @@
     rankings: (p) => '#/rankings?' + new URLSearchParams(p).toString(),
   };
   const aModel = (id) => `<a href="${href.model(id)}">${esc(modelName(id))}</a>`;
-  const aItem = (id) => (D.items[id] ? `<a href="${href.item(id)}">${esc(itemName(id))}</a>` : `<span class="ph">${esc(itemName(id))}</span>`);
+  const aItem = (id) => (!D.items[id] ? `<span class="ph">${esc(itemName(id))}</span>`
+    : isFamily(id) ? `<a class="fam" href="${href.item(id)}" data-tip="${esc(FAMILY_TIP)}">${esc(itemName(id))}</a>`
+    : `<a href="${href.item(id)}">${esc(itemName(id))}</a>`);
   const aVendor = (v) => (v ? `<a href="${href.vendor(v)}">${esc(vendorName(v))}</a>` : '<span class="muted">Unknown</span>');
   const runChip = (r) => `<span class="chip run" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(r)}</span>`;
 
@@ -377,11 +383,12 @@
     const layers = LAYERS.map((L) => {
       const slot = R[L.target] && R[L.target][scope];
       const head = `<div class="layer-k"><span class="layer-name">${esc(targetLabel(L.target))}</span><span class="layer-role">${esc(L.role)}</span></div>`;
-      if (!slot || !slot.answers || !slot.items.length) {
+      if (!slot || !slot.answers || !stackPicks(slot).length) {
         return `<div class="layer empty">${head}<div class="layer-pick"><span class="muted">${slot ? 'No pick' : 'Not asked in this run'}</span></div><div></div></div>`;
       }
-      const w = slot.items[0];
-      const next = slot.items.slice(1, 3);
+      const picks = stackPicks(slot);
+      const w = picks[0];
+      const next = picks.slice(1, 3);
       const tip = `<b>${esc(itemName(w.id))}</b><br>First choice in ${w.first} of ${slot.answers} answers<br>In the top three of ${w.top3}`;
       return `<a class="layer" href="${href.item(w.id)}">
         ${head}
@@ -407,13 +414,13 @@
         const tally = {};
         cs.forEach((c) => { const f = (c.rank || [])[0] || '_none'; tally[f] = (tally[f] || 0) + 1; });
         const [top, n] = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
-        const winner = R[L.target][scope] && R[L.target][scope].items[0] && R[L.target][scope].items[0].id;
+        const winner = (stackPicks(R[L.target][scope])[0] || {}).id;
         const perSit = cs.slice().sort(by((c) => c.scenario)).map((c) => `${esc(D.scenarioById[c.scenario].title)}: <b>${esc((c.rank || [])[0] ? itemName(c.rank[0]) : 'none')}</b>`).join('<br>');
         if (cs.length > 1 && n === 1) {
           return `<td class="differs"><span class="varies" data-tip="${esc(perSit)}">Varies</span></td>`;
         }
         const own = itemOwner(top) === m.vendor;
-        const name = top === '_none' ? '<span class="none">None</span>' : top in PLACEHOLDERS ? `<span class="none">${esc(itemName(top))}</span>` : esc(itemName(top));
+        const name = top === '_none' ? '<span class="none">None</span>' : top in PLACEHOLDERS ? `<span class="none">${esc(itemName(top))}</span>` : isFamily(top) ? `<span class="fam">${esc(itemName(top))}</span>` : esc(itemName(top));
         const target = cs.length === 1 ? href.answer(cs[0].run, cs[0].question, cs[0].response_id) : D.items[top] ? href.item(top) : null;
         const tip = cs.length > 1 ? perSit : 'Open the answer';
         return `<td class="${top === winner ? 'agree' : 'differs'}">${target ? `<a href="${target}" data-tip="${esc(tip)}">${name}</a>` : `<span data-tip="${esc(tip)}">${name}</span>`}${own ? '<span class="own-dot" data-tip="Made by this model’s own vendor"></span>' : ''}${cs.length > 1 && n < cs.length ? ` <span class="muted small">${n}/${cs.length}</span>` : ''}</td>`;
@@ -675,7 +682,7 @@
       const t = norm(f.value).trim();
       const list = rows.filter((r) => (!type || r.target === type) && (!used.checked || r.uses > 0) && (!t || norm(r.name + ' ' + r.owner + ' ' + r.id).includes(t)))
         .sort((a, b) => { const x = a[sortK], y = b[sortK]; const c = typeof x === 'string' ? x.localeCompare(y) : x - y; return c * dir || a.name.localeCompare(b.name); });
-      tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}"><b>${esc(r.name)}</b></a></td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
+      tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}" class="${isFamily(r.id) ? 'fam' : ''}"><b>${esc(r.name)}</b></a>${isFamily(r.id) ? ' <span class="badge neutral" data-tip="${esc(FAMILY_TIP)}">model line</span>' : ''}</td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
         <td class="r">${r.first || '<span class="muted">0</span>'}</td><td class="r">${r.top3 || '<span class="muted">0</span>'}</td><td class="r">${r.top3 ? Math.round(r.share * 100) + '%' : '<span class="muted">—</span>'}</td><td class="r">${r.models || '<span class="muted">0</span>'}</td></tr>`).join('')
         : '<tr><td colspan="7" class="muted" style="text-align:center;padding:30px">No item matches.</td></tr>';
       $('#ccount').textContent = `${list.length} item${list.length === 1 ? '' : 's'}. Share is the fraction of answers to that question type that put it in the top three.`;
@@ -729,7 +736,7 @@
     return `
       ${crumbs([['Catalog', '#/catalog'], [targetPlural(it.target), '#/catalog?type=' + enc(it.target)], [it.name]])}
       <div class="page-h"><div class="eyebrow">${esc(targetLabel(it.target))}</div><h1>${esc(it.name)}</h1>
-        <div class="meta"><span class="chip">by <b>${aVendor(it.owner)}</b></span><span class="chip"><code>${esc(id)}</code></span></div></div>
+        <div class="meta"><span class="chip">by <b>${aVendor(it.owner)}</b></span><span class="chip"><code>${esc(id)}</code></span>${isFamily(id) ? '<span class="badge neutral">model line, no specific model</span>' : ''}</div>${isFamily(id) ? `<p class="note" style="margin-top:12px;max-width:760px">${esc(FAMILY_TIP)} Answers that name it say things like “Mistral Large latest versions” without picking one model.</p>` : ''}</div>
       <div class="tiles">
         ${tile('Ranked first', st.first, `of ${n} ${esc(targetLabel(it.target).toLowerCase())} answers`)}
         ${tile('In the top three', st.top3, `${pct(st.top3, n)}% of answers`, pct(st.top3, n))}

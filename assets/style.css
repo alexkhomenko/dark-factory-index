@@ -503,3 +503,6 @@ details.box > .in { padding: 0 16px 16px; }
   .search-panel { min-width: 0; }
   th, td { padding: 8px 10px; }
 }
+
+/* family-level items: a vendor's model line, not a specific model */
+a.fam, span.fam, .rl-name a.fam, .stack-table td a.fam { color: var(--text-3); font-style: italic; font-weight: 500; }

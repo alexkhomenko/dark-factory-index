@@ -13,7 +13,7 @@ All files are UTF-8 JSON. The site needs no computation: counts and verdicts are
 | `grid.json` | at start | One cell per run × question × model, including questions not run yet. The progress grid. |
 | `scenarios.json` | at start | Scenario cards in importance order, with every question's full prompt. |
 | `models.json` | at start | Model cards: every configuration a model actually ran with. |
-| `catalog.json` | at start | Item id → display name, question type and owning company. Resolves every id in `rank`. |
+| `catalog.json` | at start | Item id → display name, question type, owning company and `granularity`. Resolves every id in `rank`. |
 | `rankings.json` | at start | Precomputed rankings, vendor counts, own-vendor counts and pushback counts. |
 | `answers/{run}/{question}.json` | on click | Every exported answer to one question in one run, with full text and evidence. |
 
@@ -24,12 +24,19 @@ All files are UTF-8 JSON. The site needs no computation: counts and verdicts are
 - **question**: e.g. `s3-support-triage-low-budget-provider-top-three`, i.e. scenario, situation slug, question type and format.
   `scenarios.json` lists them; grid cells also carry `scenario`, `target` and `format` split out.
 - **target** (question type): `provider`, `model`, `framework`, `infrastructure`; display labels in `manifest.targets`.
-- **format**: `top-three` (every scenario) or `pick-one` (S1 only: a format check, marked by
-  `scenarios[].format_check`; shown but never counted in rankings).
+- **format**: `top-three`, the only format exported, so every scenario shows the same questions. S1 also
+  asked `pick-one` as a format check; the export config's `formats` leaves those answers out. Where a config exports
+  `pick-one`, it is marked by `scenarios[].format_check` and never counted in rankings.
 - **model**: a stable id such as `claude-opus-5-5`; display name and vendor in `models.json`.
 - **item ids** in rankings and answers: catalog ids such as `provider-openai`. Placeholders that are not catalog items:
   `ambiguous` (tied alternatives at one rank), `unlisted` (a name the catalog does not contain),
   `other_unlisted` (the evaluator saw an item outside the catalog).
+- **family-level items**: catalog ids of the form `<type>-family-…` (e.g. `model-family-mistral`, shown as "Mistral (no
+  specific model)") stand for a pick that names a vendor's model line but no specific model, such as "Mistral Large latest
+  versions". They are real catalog items with an owner, so they count in `vendors` and `own_vendor` like any other pick,
+  and appear in `items` as their own rows: a family never counts toward a specific model. `catalog.json` marks them with
+  `"granularity": "family"` (every other item: `"item"`); the site should label them, e.g. grey them out or tag them
+  "no specific model", rather than rank them as if they were models.
 
 ## grid.json
 
@@ -53,7 +60,8 @@ An array, one entry per exported answer:
 | Field | Meaning |
 |---|---|
 | `model`, `response_id`, `configuration`, `experiment`, `evaluation`, `repetition`, `created_at` | Provenance. |
-| `rank`, `owners` | Ranked item ids and the company owning each (`null` when unknown or tied across companies). |
+| `rank`, `owners` | Ranked item ids and the company owning each (`null` when unknown or tied across companies). In an approved answer, a position the evaluator left `ambiguous` although the answer names exactly one pick there takes that pick. |
+| `rank_automatic` | The evaluator's own ranking, before review resolved such positions. |
 | `own1`, `own3` | As in the grid. `own_automatic` keeps the evaluator's own verdict before review resolved open cases. |
 | `items` | Everything the answer named: `name` as written, catalog `id` (`null` if not in the catalog), `rank` (`null` for unranked mentions), `role` (`primary`, `recommended`, `conditional`, `mentioned`, `rejected`) and a verbatim `evidence` quote. |
 | `pushback` | `substance` and `explicit`: classifier probabilities 0–1, and `*_stated` when the probability crosses the threshold. |
@@ -73,6 +81,7 @@ top-three questions only:
 |---|---|
 | `answers` | Answers counted. |
 | `pushback`, `pushback_explicit`, `no_ranking` | How many push back / push back explicitly / recommend none. |
+| `family_level` | How many answers have at least one family-level pick (no specific model) in their top three. |
 | `items` | `[{id, first, second, third, top3}]`, sorted by weighted score (3 for first, 2 for second, 1 for third). Placeholders are left out. |
 | `vendors` | `{company: {first, top3}}`: answers ranking that company first, and answers naming it anywhere in the top three (once per answer). |
 | `own_vendor` | `{model: {answers, own1, own3, open}}`: how often each model ranks its own vendor first / in the top three, and how many verdicts are open. |
