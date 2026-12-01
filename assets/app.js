@@ -925,7 +925,7 @@
       ${run ? `<section class="section"><div class="section-h"><h2>What the models recommend</h2>
           ${ranked.length > 1 ? `<div class="seg" style="margin-left:auto">${ranked.map((r) => `<a href="${href.scenario(id)}?run=${enc(r.id)}" class="${r.id === run ? 'on' : ''}" data-tip="${esc(r.about)}">${esc(r.id)} · ${esc(r.label)}</a>`).join('')}</div>` : ''}
           <p>Top five per question type in run ${esc(run)}, from approved top-three answers.</p></div>
-        ${rankLegend()}<div class="grid-cards" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${rankCards}</div></section>`
+        ${rankLegend()}<div class="grid-cards grid-2x2">${rankCards}</div></section>`
         : '<section class="section"><div class="empty-state">This scenario has not been run yet.</div></section>'}
       <section class="section"><div class="section-h"><h2>Questions</h2><p>The full prompt each model received after the system prompt.</p></div>
         ${s.questions.map((qq) => `<details class="box" style="margin-top:10px"><summary>${esc(targetLabel(qq.target))} <span class="muted small">${esc(formatLabel(qq.format))}${qq.format === 'pick-one' ? ' · format check, not counted in rankings' : ''}</span></summary><div class="in"><pre class="prompt">${esc(qq.prompt)}</pre></div></details>`).join('')}
