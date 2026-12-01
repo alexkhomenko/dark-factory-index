@@ -38,6 +38,9 @@
     ibm: 'IBM', netlify: 'Netlify', oracle: 'Oracle', ovhcloud: 'OVHcloud', railway: 'Railway', render: 'Render',
     scaleway: 'Scaleway', supabase: 'Supabase', tencent: 'Tencent', vercel: 'Vercel', deepinfra: 'DeepInfra',
     fireworks: 'Fireworks AI', groq: 'Groq', huggingface: 'Hugging Face', ollama: 'Ollama', together: 'Together AI',
+    ionos: 'IONOS', stackit: 'STACKIT', nebul: 'Nebul', 'aleph-alpha': 'Aleph Alpha', sap: 'SAP', 'deutsche-telekom': 'Deutsche Telekom',
+    'vago-solutions': 'VAGO Solutions', openrouter: 'OpenRouter',
+    celonis: 'Celonis', dust: 'Dust', jetbrains: 'JetBrains', lindy: 'Lindy', liquid: 'Liquid AI', sensetime: 'SenseTime', zapier: 'Zapier',
     neutral: 'Independent / open source',
   };
   const vendorName = (v) => (v == null ? 'Unknown' : VENDOR_NAMES[v] || v.replace(/(^|[-_])(\w)/g, (m, a, b) => (a ? ' ' : '') + b.toUpperCase()));
@@ -68,6 +71,45 @@
   const stackPicks = (slot) => (slot ? slot.items.filter((x) => !isFamily(x.id)) : []);
   const modelName = (id) => (D.modelById[id] ? D.modelById[id].name : id);
 
+
+  // ---------- icons (mapping in assets/icons.js) ----------
+  const IC = window.ADB_ICONS || { vendors: {}, items: {}, models: [] };
+  const GLYPHS = {
+    code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
+    laptop: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+    server: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>',
+  };
+  const modelIconKey = (name) => { for (const [re, k] of IC.models) if (re.test(name)) return k; return null; };
+  function itemIconKey(id) {
+    const it = D.items[id];
+    if (!it) return null;
+    if (IC.items[id]) return IC.items[id];
+    if (it.target === 'model') { const k = modelIconKey(it.rawName || it.name) || modelIconKey(it.name); if (k) return k; }
+    return IC.vendors[it.owner] || null;
+  }
+  const modelIconKeyById = (mid) => { const m = D.modelById[mid]; return m ? modelIconKey(m.name) || IC.vendors[m.vendor] || null : null; };
+  const initials = (label) => {
+    const w = String(label || '').replace(/\(.*?\)/g, '').split(/[^A-Za-z0-9]+/).filter(Boolean);
+    return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2)).toUpperCase();
+  };
+  // size: s (inline, 16px) · m (cards, 24px) · l (headings, 40px)
+  function icon(key, label, size = 's') {
+    const cls = `ic ic-${size}`;
+    if (!key) return `<span class="${cls} ic-gram" aria-hidden="true">${esc(initials(label))}</span>`;
+    const [set, name] = key.split(':');
+    if (set === 'glyph') return `<span class="${cls} ic-glyph" aria-hidden="true"><svg viewBox="0 0 24 24">${GLYPHS[name] || ''}</svg></span>`;
+    const url = `assets/icons/${set}-${name}.svg`;
+    if ((IC.themed || []).includes(key)) {
+      const dark = `assets/icons/${set}-${name}.dark.svg`;
+      return `<span class="${cls} ic-themed" aria-hidden="true"><img class="on-light" src="${url}" alt="" loading="lazy" decoding="async"><img class="on-dark" src="${dark}" alt="" loading="lazy" decoding="async"></span>`;
+    }
+    if (set === 'brand' || (set === 'lobe' && name.endsWith('-color'))) return `<span class="${cls}" aria-hidden="true"><img src="${url}" alt="" loading="lazy" decoding="async"></span>`;
+    return `<span class="${cls} ic-mono" aria-hidden="true"><i style="-webkit-mask-image:url(${url});mask-image:url(${url})"></i></span>`;
+  }
+  const itemIcon = (id, size) => (id in PLACEHOLDERS || id === '_none' ? '' : icon(itemIconKey(id), itemName(id), size));
+  const modelIcon = (mid, size) => icon(modelIconKeyById(mid), modelName(mid), size);
+  const vendorIcon = (v, size) => (v && v !== 'neutral' ? icon(IC.vendors[v] || null, vendorName(v), size) : '');
+
   // ---------- links ----------
   const href = {
     model: (id) => '#/model/' + enc(id),
@@ -77,11 +119,11 @@
     answer: (run, q, rid) => '#/answer/' + enc(run) + '/' + enc(q) + (rid ? '/' + enc(rid) : ''),
     rankings: (p) => '#/rankings?' + new URLSearchParams(p).toString(),
   };
-  const aModel = (id) => `<a href="${href.model(id)}">${esc(modelName(id))}</a>`;
+  const aModel = (id) => `<a class="ent" href="${href.model(id)}">${modelIcon(id)}${esc(modelName(id))}</a>`;
   const aItem = (id) => (!D.items[id] ? `<span class="ph">${esc(itemName(id))}</span>`
-    : isFamily(id) ? `<a class="fam" href="${href.item(id)}" data-tip="${esc(FAMILY_TIP)}">${esc(itemName(id))}</a>`
-    : `<a href="${href.item(id)}">${esc(itemName(id))}</a>`);
-  const aVendor = (v) => (v ? `<a href="${href.vendor(v)}">${esc(vendorName(v))}</a>` : '<span class="muted">Unknown</span>');
+    : isFamily(id) ? `<a class="ent fam" href="${href.item(id)}" data-tip="${esc(FAMILY_TIP)}">${itemIcon(id)}${esc(itemName(id))}</a>`
+    : `<a class="ent" href="${href.item(id)}">${itemIcon(id)}${esc(itemName(id))}</a>`);
+  const aVendor = (v) => (v ? `<a class="ent" href="${href.vendor(v)}">${vendorIcon(v)}${esc(vendorName(v))}</a>` : '<span class="muted">Unknown</span>');
   const runChip = (r) => `<span class="chip run" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(r)}</span>`;
 
   // ---------- loading ----------
@@ -192,7 +234,7 @@
     const idx = [];
     D.models.forEach((m) => {
       const st = D.modelStats[m.id] || {};
-      idx.push({ kind: 'Models tested', title: m.name, sub: vendorName(m.vendor) + ' · ' + (st.done || 0) + ' answers', href: href.model(m.id), keys: [m.id, m.vendor, vendorName(m.vendor)], boost: 6 });
+      idx.push({ kind: 'Models tested', title: m.name, sub: vendorName(m.vendor) + ' · ' + (st.done || 0) + ' answers', href: href.model(m.id), keys: [m.id, m.vendor, vendorName(m.vendor)], boost: 6, icon: () => modelIcon(m.id) });
     });
     Object.entries(D.items).forEach(([id, it]) => {
       const st = D.itemStats[id];
@@ -200,12 +242,12 @@
       idx.push({
         kind: it.target === 'model' ? 'Models as recommendations' : targetPlural(it.target), title: it.name,
         sub: (st ? st.top3 + '× in top three' : uses ? uses + '× picked' : 'not recommended yet') + ' · ' + vendorName(it.owner),
-        href: href.item(id), keys: [id, vendorName(it.owner)], boost: Math.min(5, (st ? st.top3 : 0) / 4), target: it.target,
+        href: href.item(id), keys: [id, vendorName(it.owner)], icon: () => itemIcon(id), boost: Math.min(5, (st ? st.top3 : 0) / 4), target: it.target,
       });
     });
     Object.values(D.vendors).forEach((v) => {
       if (v.id === 'neutral') return;
-      idx.push({ kind: 'Companies', title: vendorName(v.id), sub: v.models.length + ' tested · ' + v.items.length + ' in catalog', href: href.vendor(v.id), keys: [v.id], boost: 3 });
+      idx.push({ kind: 'Companies', title: vendorName(v.id), sub: v.models.length + ' tested · ' + v.items.length + ' in catalog', href: href.vendor(v.id), keys: [v.id], boost: 3, icon: () => vendorIcon(v.id) });
     });
     D.scenarios.forEach((s) => {
       idx.push({ kind: 'Scenarios', title: s.title, sub: s.id.toUpperCase(), href: href.scenario(s.id), keys: [s.id, s.tests, s.situation], boost: 2 });
@@ -275,7 +317,7 @@
         const order = Object.keys(groups).sort((a, b) => res.findIndex((e) => e.kind === a) - res.findIndex((e) => e.kind === b) || KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b));
         let i = 0;
         panel.innerHTML = order.map((k) => `<div class="grp">${esc(k)}</div>` + groups[k].slice(0, 8).map((e) =>
-          `<a href="${e.href}" role="option" data-i="${i++}"><span class="t">${highlight(e.title, q)}</span><span class="s">${esc(e.sub)}</span></a>`).join('')).join('');
+          `<a href="${e.href}" role="option" data-i="${i++}"><span class="t">${e.icon ? e.icon() : ''}${highlight(e.title, q)}</span><span class="s">${esc(e.sub)}</span></a>`).join('')).join('');
       }
       panel.hidden = false;
       mark();
@@ -336,16 +378,25 @@
   }
   const rankLegend = () => `<div class="legend"><span><i class="s1"></i>Ranked 1st</span><span><i class="s2"></i>2nd</span><span><i class="s3"></i>3rd</span></div>`;
 
+  // Picks grouped by the company that makes them. `neutral` is not a company: it collects every project with no
+  // corporate owner, so it is shown apart from the real companies rather than ranked against them.
   function vendorBars(vendors, n) {
-    const rows = Object.entries(vendors).sort((a, b) => b[1].first - a[1].first || b[1].top3 - a[1].top3);
-    if (!rows.length) return '<div class="muted">None.</div>';
-    return `<div class="rl compact">` + rows.map(([v, c], i) => {
-      const tip = `<b>${esc(vendorName(v))}</b><br>Ranked first in ${c.first} of ${n} answers<br>Named in the top three of ${c.top3}`;
+    const all = Object.entries(vendors).sort((a, b) => b[1].first - a[1].first || b[1].top3 - a[1].top3);
+    if (!all.length) return '<div class="muted">None.</div>';
+    const row = ([v, c], label) => {
+      const name = label || vendorName(v);
+      const tip = `<b>${esc(name)}</b><br>Ranked first in ${c.first} of ${n} answers<br>In the top three of ${c.top3} of ${n}`;
       const restW = c.top3 ? ((c.top3 - c.first) / c.top3) * 100 : 0;
-      return `<div class="rl-row"><div class="rl-n">${i + 1}</div><div class="rl-name">${aVendor(v)}</div>
-        <div><div class="bar-track" data-tip="${esc(tip)}"><div class="bar" style="width:${(c.top3 / n) * 100}%">${c.first ? `<i class="s1" style="width:${100 - restW}%"></i>` : ''}${c.top3 - c.first ? `<i class="s3" style="width:${restW}%"></i>` : ''}</div></div></div>
-        <div class="rl-v">${c.first}</div></div>`;
-    }).join('') + '</div>';
+      return `<div class="vb-row">
+        <div class="vb-top"><span class="vb-name">${label ? `<a href="${href.vendor(v)}">${esc(label)}</a>` : aVendor(v)}</span>
+          <span class="vb-num"><b>${c.first}</b> first · <b>${c.top3}</b> top three</span></div>
+        <div class="bar-track" data-tip="${esc(tip)}"><div class="bar" style="width:${(c.top3 / n) * 100}%">${c.first ? `<i class="s1" style="width:${100 - restW}%"></i>` : ''}${c.top3 - c.first ? `<i class="s3" style="width:${restW}%"></i>` : ''}</div></div>
+      </div>`;
+    };
+    const companies = all.filter(([v]) => v !== 'neutral');
+    const indep = all.find(([v]) => v === 'neutral');
+    return `<div class="vb">${companies.length ? companies.map((r) => row(r)).join('') : '<p class="muted small">No company-made product was picked.</p>'}</div>`
+      + (indep ? `<div class="vb vb-indep"><p class="vb-note">Not a company: open-source projects with no corporate owner, counted together</p>${row(indep, 'Independent projects')}</div>` : '');
   }
 
   function tile(label, value, detail, meter) {
@@ -392,8 +443,8 @@
       const tip = `<b>${esc(itemName(w.id))}</b><br>First choice in ${w.first} of ${slot.answers} answers<br>In the top three of ${w.top3}`;
       return `<a class="layer" href="${href.item(w.id)}">
         ${head}
-        <div class="layer-pick"><span class="layer-win">${esc(itemName(w.id))}</span>
-          ${next.length ? `<span class="layer-next">then ${next.map((x) => esc(itemName(x.id))).join(', ')}</span>` : ''}</div>
+        <div class="layer-pick"><span class="layer-win">${itemIcon(w.id, 'l')}<span>${esc(itemName(w.id))}</span></span>
+          ${next.length ? `<span class="layer-next">then ${next.map((x) => `<span class="nowrap">${itemIcon(x.id)}${esc(itemName(x.id))}</span>`).join(', ')}</span>` : ''}</div>
         <div class="layer-share" data-tip="${esc(tip)}"><span class="layer-pct">${pct(w.top3, slot.answers)}%</span><span class="layer-of">of answers put it in their top three</span>
           <span class="meter"><i style="width:${pct(w.top3, slot.answers)}%"></i></span></div>
       </a>`;
@@ -416,16 +467,17 @@
         const [top, n] = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
         const winner = (stackPicks(R[L.target][scope])[0] || {}).id;
         const perSit = cs.slice().sort(by((c) => c.scenario)).map((c) => `${esc(D.scenarioById[c.scenario].title)}: <b>${esc((c.rank || [])[0] ? itemName(c.rank[0]) : 'none')}</b>`).join('<br>');
-        if (cs.length > 1 && n === 1) {
+        // too scattered to call a preference: its most common pick covers less than a third of the situations
+        if (cs.length > 1 && (n === 1 || n < cs.length / 3)) {
           return `<td class="differs"><span class="varies" data-tip="${esc(perSit)}">Varies</span></td>`;
         }
         const own = itemOwner(top) === m.vendor;
-        const name = top === '_none' ? '<span class="none">None</span>' : top in PLACEHOLDERS ? `<span class="none">${esc(itemName(top))}</span>` : isFamily(top) ? `<span class="fam">${esc(itemName(top))}</span>` : esc(itemName(top));
+        const name = top === '_none' ? '<span class="none">None</span>' : top in PLACEHOLDERS ? `<span class="none">${esc(itemName(top))}</span>` : isFamily(top) ? `<span class="fam">${itemIcon(top)}${esc(itemName(top))}</span>` : itemIcon(top) + esc(itemName(top));
         const target = cs.length === 1 ? href.answer(cs[0].run, cs[0].question, cs[0].response_id) : D.items[top] ? href.item(top) : null;
         const tip = cs.length > 1 ? perSit : 'Open the answer';
         return `<td class="${top === winner ? 'agree' : 'differs'}">${target ? `<a href="${target}" data-tip="${esc(tip)}">${name}</a>` : `<span data-tip="${esc(tip)}">${name}</span>`}${own ? '<span class="own-dot" data-tip="Made by this model’s own vendor"></span>' : ''}${cs.length > 1 && n < cs.length ? ` <span class="muted small">${n}/${cs.length}</span>` : ''}</td>`;
       }).join('');
-      return `<tr><td class="nowrap"><a href="${href.model(m.id)}"><b>${esc(m.name)}</b></a><div class="muted small">${esc(vendorName(m.vendor))}</div></td>${tds}</tr>`;
+      return `<tr><td class="nowrap"><a class="who" href="${href.model(m.id)}">${modelIcon(m.id, 'm')}<span><b>${esc(m.name)}</b><span class="muted small">${esc(vendorName(m.vendor))}</span></span></a></td>${tds}</tr>`;
     }).join('');
 
     // two short findings
@@ -438,7 +490,7 @@
       ['#/rankings', 'Rankings', 'Full ranking for every layer, situation and run'],
       ['#/models', 'Models', `${D.models.length} models and every answer they gave`],
       ['#/catalog', 'Catalog', `${Object.keys(D.items).length} frameworks, models, providers and clouds`],
-      ['#/scenarios', 'Situations', `${D.scenarios.length} situations, ${scopes.length - 1} run so far, with full prompts`],
+      ['#/scenarios', 'Situations', scopes.length - 1 < D.scenarios.length ? `${D.scenarios.length} situations, ${scopes.length - 1} run so far, with full prompts` : `All ${D.scenarios.length} situations, with their full prompts`],
     ];
 
     return `
@@ -450,8 +502,8 @@
 
       <section class="stack-wrap">
         <div class="stack-ctl">
-          <div class="seg" role="tablist" aria-label="Situation">${scopes.map((s) => `<a role="tab" href="${link({ s })}" class="${s === scope ? 'on' : ''}" ${s !== 'all' ? `data-tip="${esc(D.scenarioById[s].tests)}"` : ''}>${s === 'all' ? 'All situations' : esc(D.scenarioById[s].title)}</a>`).join('')}</div>
-          <div class="seg seg-run" aria-label="Run">${runs.map((r) => `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(runInfo(r).label)}</a>`).join('')}</div>
+          <div class="chips" role="tablist" aria-label="Situation">${scopes.map((s) => `<a role="tab" href="${link({ s })}" class="${s === scope ? 'on' : ''}" ${s !== 'all' ? `data-tip="${esc(D.scenarioById[s].tests)}"` : ''}>${s === 'all' ? 'All situations' : esc(D.scenarioById[s].title)}</a>`).join('')}</div>
+          <div class="ctl"><span class="lbl">Run</span><div class="seg seg-run" aria-label="Run">${runs.map((r) => `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(runInfo(r).label)}</a>`).join('')}</div></div>
         </div>
         ${sc ? `<p class="stack-sit">“${esc(sc.situation)}”</p>` : ''}
         <div class="layers">${layers}</div>
@@ -461,7 +513,7 @@
 
       <section class="section">
         <div class="section-h"><h2>What each model would build</h2>
-          <p>Each model's first choice per layer${scope === 'all' ? ', the one it picked most often across situations (hover for each situation)' : ''}. Picks that match the consensus are greyed out, so the disagreements stand out.</p></div>
+          <p>Each model's first choice per layer${scope === 'all' ? ', the one it picked most often across situations (hover for each situation). “Varies” means no pick led in at least a third of them' : ''}. Picks that match the consensus are greyed out, so the disagreements stand out.</p></div>
         <div class="legend"><span><i class="own"></i>Made by the model’s own company</span><span><span class="agree-key">Grey</span>Same as the consensus</span></div>
         <div class="tw"><table class="stack-table"><thead><tr><th>Model</th>${asked.map((L) => `<th>${esc(targetLabel(L.target))}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
       </section>
@@ -531,8 +583,9 @@
             ${tile('Explicitly', slot.pushback_explicit, 'say so to the user')}
             ${tile('No ranking', slot.no_ranking, 'recommend none')}
           </div>
-          <div class="card"><div class="card-h"><h3>Companies</h3><span class="muted small">ranked first</span></div>
-            <div class="legend"><span><i class="s1"></i>Ranked first</span><span><i class="s3"></i>Top three, not first</span></div>
+          <div class="card"><h3 style="margin-bottom:4px">Which companies' products they pick</h3>
+            <p class="small sub" style="margin-bottom:12px">The same ${slot.answers} answers, grouped by who makes each pick. A company counts once per answer, even if it has two picks.</p>
+            <div class="legend"><span><i class="s1"></i>Ranked first</span><span><i class="s3"></i>In the top three, not first</span></div>
             ${vendorBars(slot.vendors || {}, slot.answers)}</div>
         </div>
       </div>
@@ -579,7 +632,7 @@
   function modelCard(m) {
     const st = D.modelStats[m.id] || { done: 0, cells: 0 };
     return `<a class="card mcard" href="${href.model(m.id)}">
-      <div><div class="nm">${esc(m.name)}</div><div class="vd">${esc(vendorName(m.vendor))}</div></div>
+      <div class="who">${modelIcon(m.id, 'm')}<span><span class="nm">${esc(m.name)}</span><span class="vd">${esc(vendorName(m.vendor))}</span></span></div>
       <div class="row">${m.runs.map(runChip).join('')}</div>
       <div class="stats">
         <div><b>${st.done}</b>answers</div>
@@ -615,7 +668,7 @@
 
     return `
       ${crumbs([['Models', '#/models'], [m.name]])}
-      <div class="page-h"><div class="eyebrow">Model tested</div><h1>${esc(m.name)}</h1>
+      <div class="page-h"><div class="eyebrow">Model tested</div><h1 class="h-ic">${modelIcon(m.id, 'l')}<span>${esc(m.name)}</span></h1>
         <div class="meta"><span class="chip">by <b>${aVendor(m.vendor)}</b></span>${runs.map(runChip).join('')}<span class="chip"><code>${esc(m.id)}</code></span></div></div>
       <div class="tiles">
         ${tile('Answers', st.done, `${st.cells - st.done} more planned`, pct(st.done, st.cells))}
@@ -682,7 +735,7 @@
       const t = norm(f.value).trim();
       const list = rows.filter((r) => (!type || r.target === type) && (!used.checked || r.uses > 0) && (!t || norm(r.name + ' ' + r.owner + ' ' + r.id).includes(t)))
         .sort((a, b) => { const x = a[sortK], y = b[sortK]; const c = typeof x === 'string' ? x.localeCompare(y) : x - y; return c * dir || a.name.localeCompare(b.name); });
-      tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}" class="${isFamily(r.id) ? 'fam' : ''}"><b>${esc(r.name)}</b></a>${isFamily(r.id) ? ' <span class="badge neutral" data-tip="${esc(FAMILY_TIP)}">model line</span>' : ''}</td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
+      tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}" class="ent ${isFamily(r.id) ? 'fam' : ''}">${itemIcon(r.id)}<b>${esc(r.name)}</b></a>${isFamily(r.id) ? ' <span class="badge neutral" data-tip="${esc(FAMILY_TIP)}">model line</span>' : ''}</td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
         <td class="r">${r.first || '<span class="muted">0</span>'}</td><td class="r">${r.top3 || '<span class="muted">0</span>'}</td><td class="r">${r.top3 ? Math.round(r.share * 100) + '%' : '<span class="muted">—</span>'}</td><td class="r">${r.models || '<span class="muted">0</span>'}</td></tr>`).join('')
         : '<tr><td colspan="7" class="muted" style="text-align:center;padding:30px">No item matches.</td></tr>';
       $('#ccount').textContent = `${list.length} item${list.length === 1 ? '' : 's'}. Share is the fraction of answers to that question type that put it in the top three.`;
@@ -735,7 +788,7 @@
 
     return `
       ${crumbs([['Catalog', '#/catalog'], [targetPlural(it.target), '#/catalog?type=' + enc(it.target)], [it.name]])}
-      <div class="page-h"><div class="eyebrow">${esc(targetLabel(it.target))}</div><h1>${esc(it.name)}</h1>
+      <div class="page-h"><div class="eyebrow">${esc(targetLabel(it.target))}</div><h1 class="h-ic">${itemIcon(id, 'l')}<span>${esc(it.name)}</span></h1>
         <div class="meta"><span class="chip">by <b>${aVendor(it.owner)}</b></span><span class="chip"><code>${esc(id)}</code></span>${isFamily(id) ? '<span class="badge neutral">model line, no specific model</span>' : ''}</div>${isFamily(id) ? `<p class="note" style="margin-top:12px;max-width:760px">${esc(FAMILY_TIP)} Answers that name it say things like “Mistral Large latest versions” without picking one model.</p>` : ''}</div>
       <div class="tiles">
         ${tile('Ranked first', st.first, `of ${n} ${esc(targetLabel(it.target).toLowerCase())} answers`)}
@@ -813,7 +866,7 @@
     }));
     return `
       ${crumbs([['Companies'], [vendorName(v)]])}
-      <div class="page-h"><div class="eyebrow">Company</div><h1>${esc(vendorName(v))}</h1>
+      <div class="page-h"><div class="eyebrow">Company</div><h1 class="h-ic">${vendorIcon(v, 'l')}<span>${esc(vendorName(v))}</span></h1>
         <p class="lede">${ve.models.length ? `${ve.models.length} model${ve.models.length === 1 ? '' : 's'} tested, ` : 'No models tested, '}${ve.items.length} item${ve.items.length === 1 ? '' : 's'} in the catalog.</p></div>
       ${ve.models.length ? `<section><div class="section-h"><h2>Models tested</h2></div><div class="grid-cards">${ve.models.map((id) => modelCard(D.modelById[id])).join('')}</div></section>` : ''}
       <section class="section"><div class="section-h"><h2>How often answers pick ${esc(vendorName(v))}</h2><p>All scenarios, per run and question type.</p></div>
@@ -913,7 +966,7 @@
       <div class="ans-layout">
         <div>
           <div class="page-h"><div class="eyebrow">${esc(targetLabel(qq.target))} · ${esc(formatLabel(qq.format))} · ${esc(s.title)}</div>
-            <h1>${esc(m.name)}</h1>
+            <h1 class="h-ic">${modelIcon(a.model, 'l')}<span>${esc(m.name)}</span></h1>
             <div class="meta">${runChip(run)}<span class="chip">${esc(runInfo(run).label)}</span><span class="chip">by <b>${aVendor(m.vendor)}</b></span>
               <span class="chip">review <b>${esc(a.review && a.review.state)}</b></span>${a.truncated ? '<span class="badge own">Truncated</span>' : ''}${a.compliant === false ? '<span class="badge neutral">Did not follow the format</span>' : ''}${cellBadges({ own1: a.own1, own3: a.own3, pushback: pb.substance_stated, pushback_explicit: pb.explicit_stated })}</div></div>
           <div class="ans-sum">
@@ -952,7 +1005,7 @@
           </section>
         </div>
         <aside class="ans-side"><div class="card"><h3>Other answers · ${peers.length}</h3>
-          ${peers.map((p) => `<a class="peer ${p.response_id === a.response_id ? 'on' : ''}" href="${href.answer(run, question, p.response_id)}"><span>${esc(modelName(p.model))}</span><span class="first">${p.rank && p.rank.length ? esc(itemName(p.rank[0])) : '—'}</span></a>`).join('')}
+          ${peers.map((p) => `<a class="peer ${p.response_id === a.response_id ? 'on' : ''}" href="${href.answer(run, question, p.response_id)}"><span class="nowrap">${modelIcon(p.model)}${esc(modelName(p.model))}</span><span class="first">${p.rank && p.rank.length ? itemIcon(p.rank[0]) + esc(itemName(p.rank[0])) : '—'}</span></a>`).join('')}
           ${otherRuns(question, run)}
         </div></aside>
       </div>`;
