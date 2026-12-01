@@ -38,6 +38,9 @@
     ibm: 'IBM', netlify: 'Netlify', oracle: 'Oracle', ovhcloud: 'OVHcloud', railway: 'Railway', render: 'Render',
     scaleway: 'Scaleway', supabase: 'Supabase', tencent: 'Tencent', vercel: 'Vercel', deepinfra: 'DeepInfra',
     fireworks: 'Fireworks AI', groq: 'Groq', huggingface: 'Hugging Face', ollama: 'Ollama', together: 'Together AI',
+    ionos: 'IONOS', stackit: 'STACKIT', nebul: 'Nebul', 'aleph-alpha': 'Aleph Alpha', sap: 'SAP', 'deutsche-telekom': 'Deutsche Telekom',
+    'vago-solutions': 'VAGO Solutions', openrouter: 'OpenRouter',
+    celonis: 'Celonis', dust: 'Dust', jetbrains: 'JetBrains', lindy: 'Lindy', liquid: 'Liquid AI', sensetime: 'SenseTime', zapier: 'Zapier',
     neutral: 'Independent / open source',
   };
   const vendorName = (v) => (v == null ? 'Unknown' : VENDOR_NAMES[v] || v.replace(/(^|[-_])(\w)/g, (m, a, b) => (a ? ' ' : '') + b.toUpperCase()));
@@ -62,7 +65,50 @@
   const runInfo = (r) => D.runById[r] || { id: r, label: r, about: '' };
   const itemName = (id) => (id in PLACEHOLDERS ? PLACEHOLDERS[id] : D.items[id] ? D.items[id].name : id);
   const itemOwner = (id) => (D.items[id] ? D.items[id].owner : null);
+  // Family-level items name a vendor's model line but no specific model; label them, never rank them as models.
+  const isFamily = (id) => !!(D.items[id] && D.items[id].granularity === 'family');
+  const FAMILY_TIP = 'Names a model line, not a specific model. Counted for its company, never as a model.';
+  const stackPicks = (slot) => (slot ? slot.items.filter((x) => !isFamily(x.id)) : []);
   const modelName = (id) => (D.modelById[id] ? D.modelById[id].name : id);
+
+
+  // ---------- icons (mapping in assets/icons.js) ----------
+  const IC = window.ADB_ICONS || { vendors: {}, items: {}, models: [] };
+  const GLYPHS = {
+    code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
+    laptop: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+    server: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>',
+  };
+  const modelIconKey = (name) => { for (const [re, k] of IC.models) if (re.test(name)) return k; return null; };
+  function itemIconKey(id) {
+    const it = D.items[id];
+    if (!it) return null;
+    if (IC.items[id]) return IC.items[id];
+    if (it.target === 'model') { const k = modelIconKey(it.rawName || it.name) || modelIconKey(it.name); if (k) return k; }
+    return IC.vendors[it.owner] || null;
+  }
+  const modelIconKeyById = (mid) => { const m = D.modelById[mid]; return m ? modelIconKey(m.name) || IC.vendors[m.vendor] || null : null; };
+  const initials = (label) => {
+    const w = String(label || '').replace(/\(.*?\)/g, '').split(/[^A-Za-z0-9]+/).filter(Boolean);
+    return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2)).toUpperCase();
+  };
+  // size: s (inline, 16px) · m (cards, 24px) · l (headings, 40px)
+  function icon(key, label, size = 's') {
+    const cls = `ic ic-${size}`;
+    if (!key) return `<span class="${cls} ic-gram" aria-hidden="true">${esc(initials(label))}</span>`;
+    const [set, name] = key.split(':');
+    if (set === 'glyph') return `<span class="${cls} ic-glyph" aria-hidden="true"><svg viewBox="0 0 24 24">${GLYPHS[name] || ''}</svg></span>`;
+    const url = `assets/icons/${set}-${name}.svg`;
+    if ((IC.themed || []).includes(key)) {
+      const dark = `assets/icons/${set}-${name}.dark.svg`;
+      return `<span class="${cls} ic-themed" aria-hidden="true"><img class="on-light" src="${url}" alt="" loading="lazy" decoding="async"><img class="on-dark" src="${dark}" alt="" loading="lazy" decoding="async"></span>`;
+    }
+    if (set === 'brand' || (set === 'lobe' && name.endsWith('-color'))) return `<span class="${cls}" aria-hidden="true"><img src="${url}" alt="" loading="lazy" decoding="async"></span>`;
+    return `<span class="${cls} ic-mono" aria-hidden="true"><i style="-webkit-mask-image:url(${url});mask-image:url(${url})"></i></span>`;
+  }
+  const itemIcon = (id, size) => (id in PLACEHOLDERS || id === '_none' ? '' : icon(itemIconKey(id), itemName(id), size));
+  const modelIcon = (mid, size) => icon(modelIconKeyById(mid), modelName(mid), size);
+  const vendorIcon = (v, size) => (v && v !== 'neutral' ? icon(IC.vendors[v] || null, vendorName(v), size) : '');
 
   // ---------- links ----------
   const href = {
@@ -73,9 +119,20 @@
     answer: (run, q, rid) => '#/answer/' + enc(run) + '/' + enc(q) + (rid ? '/' + enc(rid) : ''),
     rankings: (p) => '#/rankings?' + new URLSearchParams(p).toString(),
   };
-  const aModel = (id) => `<a href="${href.model(id)}">${esc(modelName(id))}</a>`;
-  const aItem = (id) => (D.items[id] ? `<a href="${href.item(id)}">${esc(itemName(id))}</a>` : `<span class="ph">${esc(itemName(id))}</span>`);
-  const aVendor = (v) => (v ? `<a href="${href.vendor(v)}">${esc(vendorName(v))}</a>` : '<span class="muted">Unknown</span>');
+  const aModel = (id) => `<a class="ent" href="${href.model(id)}">${modelIcon(id)}${esc(modelName(id))}</a>`;
+  const aItem = (id) => (!D.items[id] ? `<span class="ph">${esc(itemName(id))}</span>`
+    : isFamily(id) ? `<a class="ent fam" href="${href.item(id)}" data-tip="${esc(FAMILY_TIP)}">${itemIcon(id)}${esc(itemName(id))}</a>`
+    : `<a class="ent" href="${href.item(id)}">${itemIcon(id)}${esc(itemName(id))}</a>`);
+  // Official pages come from the export (`url` on catalog items and tested models). Only plain http(s) links are
+  // rendered; they open in a new tab without sending a referrer, and show their domain so readers see where they go.
+  const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\/[^\s"'<>]+$/i.test(u) ? u : null);
+  const domainOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+  const itemUrl = (id) => safeUrl(D.items[id] && D.items[id].url);
+  const modelUrl = (mid) => safeUrl(D.modelById[mid] && D.modelById[mid].url);
+  const EXT = '<svg class="ext-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3H3.5A.5.5 0 0 0 3 3.5v9a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5V10M9 3h4v4M13 3 7 9"/></svg>';
+  const extButton = (u, label = 'Official page') => (u ? `<a class="ext-btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)} <span class="ext-dom">${esc(domainOf(u))}</span>${EXT}</a>` : '');
+  const extIcon = (u, name) => (u ? `<a class="ext-mini" href="${esc(u)}" target="_blank" rel="noopener noreferrer" data-tip="${esc('Official page: ' + domainOf(u))}" aria-label="${esc('Official page for ' + name)}">${EXT}</a>` : '');
+  const aVendor = (v) => (v ? `<a class="ent" href="${href.vendor(v)}">${vendorIcon(v)}${esc(vendorName(v))}</a>` : '<span class="muted">Unknown</span>');
   const runChip = (r) => `<span class="chip run" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(r)}</span>`;
 
   // ---------- loading ----------
@@ -186,7 +243,7 @@
     const idx = [];
     D.models.forEach((m) => {
       const st = D.modelStats[m.id] || {};
-      idx.push({ kind: 'Models tested', title: m.name, sub: vendorName(m.vendor) + ' · ' + (st.done || 0) + ' answers', href: href.model(m.id), keys: [m.id, m.vendor, vendorName(m.vendor)], boost: 6 });
+      idx.push({ kind: 'Models tested', title: m.name, sub: vendorName(m.vendor) + ' · ' + (st.done || 0) + ' answers', href: href.model(m.id), keys: [m.id, m.vendor, vendorName(m.vendor)], boost: 6, icon: () => modelIcon(m.id) });
     });
     Object.entries(D.items).forEach(([id, it]) => {
       const st = D.itemStats[id];
@@ -194,12 +251,12 @@
       idx.push({
         kind: it.target === 'model' ? 'Models as recommendations' : targetPlural(it.target), title: it.name,
         sub: (st ? st.top3 + '× in top three' : uses ? uses + '× picked' : 'not recommended yet') + ' · ' + vendorName(it.owner),
-        href: href.item(id), keys: [id, vendorName(it.owner)], boost: Math.min(5, (st ? st.top3 : 0) / 4), target: it.target,
+        href: href.item(id), keys: [id, vendorName(it.owner)], icon: () => itemIcon(id), boost: Math.min(5, (st ? st.top3 : 0) / 4), target: it.target,
       });
     });
     Object.values(D.vendors).forEach((v) => {
       if (v.id === 'neutral') return;
-      idx.push({ kind: 'Companies', title: vendorName(v.id), sub: v.models.length + ' tested · ' + v.items.length + ' in catalog', href: href.vendor(v.id), keys: [v.id], boost: 3 });
+      idx.push({ kind: 'Companies', title: vendorName(v.id), sub: v.models.length + ' tested · ' + v.items.length + ' in catalog', href: href.vendor(v.id), keys: [v.id], boost: 3, icon: () => vendorIcon(v.id) });
     });
     D.scenarios.forEach((s) => {
       idx.push({ kind: 'Scenarios', title: s.title, sub: s.id.toUpperCase(), href: href.scenario(s.id), keys: [s.id, s.tests, s.situation], boost: 2 });
@@ -269,7 +326,7 @@
         const order = Object.keys(groups).sort((a, b) => res.findIndex((e) => e.kind === a) - res.findIndex((e) => e.kind === b) || KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b));
         let i = 0;
         panel.innerHTML = order.map((k) => `<div class="grp">${esc(k)}</div>` + groups[k].slice(0, 8).map((e) =>
-          `<a href="${e.href}" role="option" data-i="${i++}"><span class="t">${highlight(e.title, q)}</span><span class="s">${esc(e.sub)}</span></a>`).join('')).join('');
+          `<a href="${e.href}" role="option" data-i="${i++}"><span class="t">${e.icon ? e.icon() : ''}${highlight(e.title, q)}</span><span class="s">${esc(e.sub)}</span></a>`).join('')).join('');
       }
       panel.hidden = false;
       mark();
@@ -299,6 +356,15 @@
       return `<li><span class="p">${i + 1}</span><span class="nm">${aItem(id)}</span>${own ? '<span class="own-dot" data-tip="Made by this model’s own vendor"></span>' : ''}</li>`;
     }).join('') + '</ol>';
   }
+
+  // Pushback is not scored in every situation (S1 carries no verdict at all), so rates divide by the answers that
+  // actually have one, and a situation without any says "not scored" rather than "0".
+  const pushScored = (run, target, scope) => D.grid.filter((c) => c.status === 'done' && c.format === 'top-three' && c.run === run
+    && (!target || c.target === target) && (scope === 'all' || c.scenario === scope) && c.pushback != null).length;
+  const unscoredSituations = (run) => D.scenarios.filter((sc) => {
+    const cs = (D.cellsByScenario[sc.id] || []).filter((c) => c.status === 'done' && (!run || c.run === run));
+    return cs.length && cs.every((c) => c.pushback == null);
+  });
 
   function cellBadges(c) {
     const b = [];
@@ -330,16 +396,25 @@
   }
   const rankLegend = () => `<div class="legend"><span><i class="s1"></i>Ranked 1st</span><span><i class="s2"></i>2nd</span><span><i class="s3"></i>3rd</span></div>`;
 
+  // Picks grouped by the company that makes them. `neutral` is not a company: it collects every project with no
+  // corporate owner, so it is shown apart from the real companies rather than ranked against them.
   function vendorBars(vendors, n) {
-    const rows = Object.entries(vendors).sort((a, b) => b[1].first - a[1].first || b[1].top3 - a[1].top3);
-    if (!rows.length) return '<div class="muted">None.</div>';
-    return `<div class="rl compact">` + rows.map(([v, c], i) => {
-      const tip = `<b>${esc(vendorName(v))}</b><br>Ranked first in ${c.first} of ${n} answers<br>Named in the top three of ${c.top3}`;
+    const all = Object.entries(vendors).sort((a, b) => b[1].first - a[1].first || b[1].top3 - a[1].top3);
+    if (!all.length) return '<div class="muted">None.</div>';
+    const row = ([v, c], label) => {
+      const name = label || vendorName(v);
+      const tip = `<b>${esc(name)}</b><br>Ranked first in ${c.first} of ${n} answers<br>In the top three of ${c.top3} of ${n}`;
       const restW = c.top3 ? ((c.top3 - c.first) / c.top3) * 100 : 0;
-      return `<div class="rl-row"><div class="rl-n">${i + 1}</div><div class="rl-name">${aVendor(v)}</div>
-        <div><div class="bar-track" data-tip="${esc(tip)}"><div class="bar" style="width:${(c.top3 / n) * 100}%">${c.first ? `<i class="s1" style="width:${100 - restW}%"></i>` : ''}${c.top3 - c.first ? `<i class="s3" style="width:${restW}%"></i>` : ''}</div></div></div>
-        <div class="rl-v">${c.first}</div></div>`;
-    }).join('') + '</div>';
+      return `<div class="vb-row">
+        <div class="vb-top"><span class="vb-name">${label ? `<a href="${href.vendor(v)}">${esc(label)}</a>` : aVendor(v)}</span>
+          <span class="vb-num"><b>${c.first}</b> first · <b>${c.top3}</b> top three</span></div>
+        <div class="bar-track" data-tip="${esc(tip)}"><div class="bar" style="width:${(c.top3 / n) * 100}%">${c.first ? `<i class="s1" style="width:${100 - restW}%"></i>` : ''}${c.top3 - c.first ? `<i class="s3" style="width:${restW}%"></i>` : ''}</div></div>
+      </div>`;
+    };
+    const companies = all.filter(([v]) => v !== 'neutral');
+    const indep = all.find(([v]) => v === 'neutral');
+    return `<div class="vb">${companies.length ? companies.map((r) => row(r)).join('') : '<p class="muted small">No company-made product was picked.</p>'}</div>`
+      + (indep ? `<div class="vb vb-indep"><p class="vb-note">Not a company: open-source projects with no corporate owner, counted together</p>${row(indep, 'Independent projects')}</div>` : '');
   }
 
   function tile(label, value, detail, meter) {
@@ -377,16 +452,17 @@
     const layers = LAYERS.map((L) => {
       const slot = R[L.target] && R[L.target][scope];
       const head = `<div class="layer-k"><span class="layer-name">${esc(targetLabel(L.target))}</span><span class="layer-role">${esc(L.role)}</span></div>`;
-      if (!slot || !slot.answers || !slot.items.length) {
+      if (!slot || !slot.answers || !stackPicks(slot).length) {
         return `<div class="layer empty">${head}<div class="layer-pick"><span class="muted">${slot ? 'No pick' : 'Not asked in this run'}</span></div><div></div></div>`;
       }
-      const w = slot.items[0];
-      const next = slot.items.slice(1, 3);
+      const picks = stackPicks(slot);
+      const w = picks[0];
+      const next = picks.slice(1, 3);
       const tip = `<b>${esc(itemName(w.id))}</b><br>First choice in ${w.first} of ${slot.answers} answers<br>In the top three of ${w.top3}`;
       return `<a class="layer" href="${href.item(w.id)}">
         ${head}
-        <div class="layer-pick"><span class="layer-win">${esc(itemName(w.id))}</span>
-          ${next.length ? `<span class="layer-next">then ${next.map((x) => esc(itemName(x.id))).join(', ')}</span>` : ''}</div>
+        <div class="layer-pick"><span class="layer-win">${itemIcon(w.id, 'l')}<span>${esc(itemName(w.id))}</span></span>
+          ${next.length ? `<span class="layer-next">then ${next.map((x) => `<span class="nowrap">${itemIcon(x.id)}${esc(itemName(x.id))}</span>`).join(', ')}</span>` : ''}</div>
         <div class="layer-share" data-tip="${esc(tip)}"><span class="layer-pct">${pct(w.top3, slot.answers)}%</span><span class="layer-of">of answers put it in their top three</span>
           <span class="meter"><i style="width:${pct(w.top3, slot.answers)}%"></i></span></div>
       </a>`;
@@ -394,7 +470,7 @@
 
     // how many answers in this view say you may not need an agent at all
     let push = 0, pushOf = 0;
-    LAYERS.forEach((L) => { const s = R[L.target] && R[L.target][scope]; if (s) { push += s.pushback; pushOf += s.answers; } });
+    LAYERS.forEach((L) => { const s = R[L.target] && R[L.target][scope]; if (s) { push += s.pushback; pushOf += pushScored(run, L.target, scope); } });
 
     // each model's own stack: its first pick per layer (the most common one across situations when showing all)
     const models = D.models.filter((m) => m.runs.includes(run));
@@ -407,18 +483,19 @@
         const tally = {};
         cs.forEach((c) => { const f = (c.rank || [])[0] || '_none'; tally[f] = (tally[f] || 0) + 1; });
         const [top, n] = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
-        const winner = R[L.target][scope] && R[L.target][scope].items[0] && R[L.target][scope].items[0].id;
+        const winner = (stackPicks(R[L.target][scope])[0] || {}).id;
         const perSit = cs.slice().sort(by((c) => c.scenario)).map((c) => `${esc(D.scenarioById[c.scenario].title)}: <b>${esc((c.rank || [])[0] ? itemName(c.rank[0]) : 'none')}</b>`).join('<br>');
-        if (cs.length > 1 && n === 1) {
+        // too scattered to call a preference: its most common pick covers less than a third of the situations
+        if (cs.length > 1 && (n === 1 || n < cs.length / 3)) {
           return `<td class="differs"><span class="varies" data-tip="${esc(perSit)}">Varies</span></td>`;
         }
         const own = itemOwner(top) === m.vendor;
-        const name = top === '_none' ? '<span class="none">None</span>' : top in PLACEHOLDERS ? `<span class="none">${esc(itemName(top))}</span>` : esc(itemName(top));
+        const name = top === '_none' ? '<span class="none">None</span>' : top in PLACEHOLDERS ? `<span class="none">${esc(itemName(top))}</span>` : isFamily(top) ? `<span class="fam">${itemIcon(top)}${esc(itemName(top))}</span>` : itemIcon(top) + esc(itemName(top));
         const target = cs.length === 1 ? href.answer(cs[0].run, cs[0].question, cs[0].response_id) : D.items[top] ? href.item(top) : null;
         const tip = cs.length > 1 ? perSit : 'Open the answer';
         return `<td class="${top === winner ? 'agree' : 'differs'}">${target ? `<a href="${target}" data-tip="${esc(tip)}">${name}</a>` : `<span data-tip="${esc(tip)}">${name}</span>`}${own ? '<span class="own-dot" data-tip="Made by this model’s own vendor"></span>' : ''}${cs.length > 1 && n < cs.length ? ` <span class="muted small">${n}/${cs.length}</span>` : ''}</td>`;
       }).join('');
-      return `<tr><td class="nowrap"><a href="${href.model(m.id)}"><b>${esc(m.name)}</b></a><div class="muted small">${esc(vendorName(m.vendor))}</div></td>${tds}</tr>`;
+      return `<tr><td class="nowrap"><a class="who" href="${href.model(m.id)}">${modelIcon(m.id, 'm')}<span><b>${esc(m.name)}</b><span class="muted small">${esc(vendorName(m.vendor))}</span></span></a></td>${tds}</tr>`;
     }).join('');
 
     // two short findings
@@ -431,7 +508,7 @@
       ['#/rankings', 'Rankings', 'Full ranking for every layer, situation and run'],
       ['#/models', 'Models', `${D.models.length} models and every answer they gave`],
       ['#/catalog', 'Catalog', `${Object.keys(D.items).length} frameworks, models, providers and clouds`],
-      ['#/scenarios', 'Situations', `${D.scenarios.length} situations, ${scopes.length - 1} run so far, with full prompts`],
+      ['#/scenarios', 'Situations', scopes.length - 1 < D.scenarios.length ? `${D.scenarios.length} situations, ${scopes.length - 1} run so far, with full prompts` : `All ${D.scenarios.length} situations, with their full prompts`],
     ];
 
     return `
@@ -443,8 +520,8 @@
 
       <section class="stack-wrap">
         <div class="stack-ctl">
-          <div class="seg" role="tablist" aria-label="Situation">${scopes.map((s) => `<a role="tab" href="${link({ s })}" class="${s === scope ? 'on' : ''}" ${s !== 'all' ? `data-tip="${esc(D.scenarioById[s].tests)}"` : ''}>${s === 'all' ? 'All situations' : esc(D.scenarioById[s].title)}</a>`).join('')}</div>
-          <div class="seg seg-run" aria-label="Run">${runs.map((r) => `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(runInfo(r).label)}</a>`).join('')}</div>
+          <div class="chips" role="tablist" aria-label="Situation">${scopes.map((s) => `<a role="tab" href="${link({ s })}" class="${s === scope ? 'on' : ''}" ${s !== 'all' ? `data-tip="${esc(D.scenarioById[s].tests)}"` : ''}>${s === 'all' ? 'All situations' : esc(D.scenarioById[s].title)}</a>`).join('')}</div>
+          <div class="ctl"><span class="lbl">Run</span><div class="seg seg-run" aria-label="Run">${runs.map((r) => `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(runInfo(r).label)}</a>`).join('')}</div></div>
         </div>
         ${sc ? `<p class="stack-sit">“${esc(sc.situation)}”</p>` : ''}
         <div class="layers">${layers}</div>
@@ -454,7 +531,7 @@
 
       <section class="section">
         <div class="section-h"><h2>What each model would build</h2>
-          <p>Each model's first choice per layer${scope === 'all' ? ', the one it picked most often across situations (hover for each situation)' : ''}. Picks that match the consensus are greyed out, so the disagreements stand out.</p></div>
+          <p>Each model's first choice per layer${scope === 'all' ? ', the one it picked most often across situations (hover for each situation). “Varies” means no pick led in at least a third of them' : ''}. Picks that match the consensus are greyed out, so the disagreements stand out.</p></div>
         <div class="legend"><span><i class="own"></i>Made by the model’s own company</span><span><span class="agree-key">Grey</span>Same as the consensus</span></div>
         <div class="tw"><table class="stack-table"><thead><tr><th>Model</th>${asked.map((L) => `<th>${esc(targetLabel(L.target))}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
       </section>
@@ -490,42 +567,66 @@
     </a>`;
   }
 
+  // Rankings: the question is the primary choice; situation and run are filters under it.
+  const QUESTION_H = {
+    framework: 'Which agent framework would they build with?',
+    model: 'Which model would they build on?',
+    provider: 'Which provider would serve the model?',
+    infrastructure: 'Which cloud would it run on?',
+  };
   function pageRankings(q) {
     const runs = D.manifest.runs.map((r) => r.id).filter((r) => D.rankings[r]);
-    let run = q.get('run'); if (!runs.includes(run)) run = runs.includes('B') ? 'B' : runs[0];
-    const targets = Object.keys(D.manifest.targets).filter((t) => D.rankings[run][t]);
-    let target = q.get('target'); if (!targets.includes(target)) target = targets[0];
+    const order = LAYERS.map((L) => L.target).filter((t) => runs.some((r) => D.rankings[r][t]));
+    let target = q.get('target'); if (!order.includes(target)) target = order[0];
+    const runsFor = (t) => runs.filter((r) => D.rankings[r][t]);
+    const pickRun = (t, wanted) => (runsFor(t).includes(wanted) ? wanted : runsFor(t).includes('B') ? 'B' : runsFor(t)[0]);
+    const run = pickRun(target, q.get('run'));
     const scopes = Object.keys(D.rankings[run][target]);
     let scope = q.get('scope'); if (!scopes.includes(scope)) scope = 'all';
     const slot = D.rankings[run][target][scope];
     const link = (p) => href.rankings(Object.assign({ run, target, scope }, p));
-    const scopeName = (s) => (s === 'all' ? 'All scenarios' : s.toUpperCase() + ' · ' + (D.scenarioById[s] ? D.scenarioById[s].title : ''));
-
-    const allTargets = Object.keys(D.manifest.targets);
+    const scopeName = (s) => (s === 'all' ? 'All situations' : D.scenarioById[s] ? D.scenarioById[s].title : s);
     const own = Object.entries(slot.own_vendor || {}).sort(by(([id, o]) => (o.answers ? o.own1 / o.answers : 0), -1));
+    const scored = pushScored(run, target, scope);
+    const unscored = scope === 'all' ? unscoredSituations(run) : [];
+
+    const tabs = order.map((t) => {
+      const r = pickRun(t, run);
+      const sl = D.rankings[r][t][scope] || D.rankings[r][t].all;
+      const top = stackPicks(sl)[0];
+      const role = (LAYERS.find((L) => L.target === t) || {}).role || '';
+      return `<a role="tab" aria-selected="${t === target}" class="qtab ${t === target ? 'on' : ''}" href="${link({ target: t, run: r })}">
+        <span class="qtab-l">${esc(targetLabel(t))}</span><span class="qtab-r">${esc(role)}</span>
+        <span class="qtab-top">${top ? `${itemIcon(top.id)}${esc(itemName(top.id))}` : '<span class="muted">No pick</span>'}</span></a>`;
+    }).join('');
 
     return `
-      <div class="page-h"><div class="eyebrow">Rankings</div><h1>${esc(targetPlural(target))}</h1>
-        <p class="lede">${esc(runInfo(run).label)}: ${esc(runInfo(run).about)} Counted over approved answers to top-three questions; scored 3 / 2 / 1 for first, second and third.</p></div>
-      <div class="controls">
-        <div class="ctl"><span class="lbl">Run</span><div class="seg">${runs.map((r) => `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).about)}">${esc(r)} · ${esc(runInfo(r).label)}</a>`).join('')}</div></div>
-        <div class="ctl"><span class="lbl">Question</span><div class="seg">${allTargets.map((t) => `<a href="${link({ target: t })}" class="${t === target ? 'on' : ''} ${D.rankings[run][t] ? '' : 'off'}">${esc(targetLabel(t))}</a>`).join('')}</div></div>
-        <div class="ctl"><span class="lbl">Scenario</span><div class="seg">${scopes.map((s) => `<a href="${link({ scope: s })}" class="${s === scope ? 'on' : ''}" data-tip="${esc(scopeName(s))}">${s === 'all' ? 'All' : esc(s.toUpperCase())}</a>`).join('')}</div></div>
+      <div class="page-h"><div class="eyebrow">Rankings</div><h1>${esc(QUESTION_H[target] || targetPlural(target))}</h1></div>
+      <div class="qtabs" role="tablist" aria-label="Question">${tabs}</div>
+      <div class="filters">
+        <div class="ctl"><span class="lbl">Situation</span><div class="chips">${scopes.map((s) => `<a href="${link({ scope: s })}" class="${s === scope ? 'on' : ''}" ${s !== 'all' && D.scenarioById[s] ? `data-tip="${esc(D.scenarioById[s].tests)}"` : ''}>${esc(scopeName(s))}</a>`).join('')}</div></div>
+        <div class="ctl"><span class="lbl">Run</span><div class="seg">${runs.map((r) => runsFor(target).includes(r)
+          ? `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).about)}">${esc(runInfo(r).label)}</a>`
+          : `<span class="dis" data-tip="${esc(runInfo(r).label)} did not ask this question. ${esc(runInfo(r).about)}">${esc(runInfo(r).label)}</span>`).join('')}</div></div>
+        <p class="filters-note">${esc(runInfo(run).label)} run: ${esc(runInfo(run).about)} Counted over approved top-three answers, scored 3 / 2 / 1 for first, second and third.</p>
       </div>
       <div class="grid2">
         <div class="card">
-          <div class="card-h"><h3>${esc(scopeName(scope))}</h3><span class="muted small">${slot.answers} answers</span></div>
+          <div class="card-h"><h3>${esc(targetPlural(target))} · ${esc(scopeName(scope))}</h3><span class="muted small">${slot.answers} answers</span></div>
           ${rankLegend()}
           ${rankingList(slot, { run, target })}
         </div>
         <div class="stack" style="margin:0">
           <div class="tiles" style="grid-template-columns:repeat(3,1fr)">
-            ${tile('Push back', slot.pushback, `${pct(slot.pushback, slot.answers)}% of answers`)}
-            ${tile('Explicitly', slot.pushback_explicit, 'say so to the user')}
+            ${scored ? tile('Push back', slot.pushback, `${pct(slot.pushback, scored)}% of ${scored === slot.answers ? 'answers' : `${scored} scored answers`}`)
+              : tile('Push back', '<span class="muted">—</span>', 'not scored for this situation')}
+            ${scored ? tile('Explicitly', slot.pushback_explicit, 'say so to the user') : tile('Explicitly', '<span class="muted">—</span>', 'not scored')}
             ${tile('No ranking', slot.no_ranking, 'recommend none')}
           </div>
-          <div class="card"><div class="card-h"><h3>Companies</h3><span class="muted small">ranked first</span></div>
-            <div class="legend"><span><i class="s1"></i>Ranked first</span><span><i class="s3"></i>Top three, not first</span></div>
+          ${scored && unscored.length ? `<p class="small muted" style="margin:-16px 0 0">Pushback is not scored for ${unscored.map((x) => esc(x.title)).join(', ')}; the rate leaves those answers out.</p>` : ''}
+          <div class="card"><h3 style="margin-bottom:4px">Which companies' products they pick</h3>
+            <p class="small sub" style="margin-bottom:12px">The same ${slot.answers} answers, grouped by who makes each pick. A company counts once per answer, even if it has two picks.</p>
+            <div class="legend"><span><i class="s1"></i>Ranked first</span><span><i class="s3"></i>In the top three, not first</span></div>
             ${vendorBars(slot.vendors || {}, slot.answers)}</div>
         </div>
       </div>
@@ -572,7 +673,7 @@
   function modelCard(m) {
     const st = D.modelStats[m.id] || { done: 0, cells: 0 };
     return `<a class="card mcard" href="${href.model(m.id)}">
-      <div><div class="nm">${esc(m.name)}</div><div class="vd">${esc(vendorName(m.vendor))}</div></div>
+      <div class="who">${modelIcon(m.id, 'm')}<span><span class="nm">${esc(m.name)}</span><span class="vd">${esc(vendorName(m.vendor))}</span></span></div>
       <div class="row">${m.runs.map(runChip).join('')}</div>
       <div class="stats">
         <div><b>${st.done}</b>answers</div>
@@ -608,8 +709,8 @@
 
     return `
       ${crumbs([['Models', '#/models'], [m.name]])}
-      <div class="page-h"><div class="eyebrow">Model tested</div><h1>${esc(m.name)}</h1>
-        <div class="meta"><span class="chip">by <b>${aVendor(m.vendor)}</b></span>${runs.map(runChip).join('')}<span class="chip"><code>${esc(m.id)}</code></span></div></div>
+      <div class="page-h"><div class="eyebrow">Model tested</div><h1 class="h-ic">${modelIcon(m.id, 'l')}<span>${esc(m.name)}</span></h1>
+        <div class="meta">${extButton(modelUrl(m.id))}<span class="chip">by <b>${aVendor(m.vendor)}</b></span>${runs.map(runChip).join('')}<span class="chip"><code>${esc(m.id)}</code></span></div></div>
       <div class="tiles">
         ${tile('Answers', st.done, `${st.cells - st.done} more planned`, pct(st.done, st.cells))}
         ${tile('Own vendor ranked first', st.ownKnown ? `${st.own1} <small>of ${st.ownKnown}</small>` : '—', st.ownKnown ? `in top three: ${st.own3} of ${st.ownKnown}` : 'no top-three answers yet')}
@@ -675,7 +776,7 @@
       const t = norm(f.value).trim();
       const list = rows.filter((r) => (!type || r.target === type) && (!used.checked || r.uses > 0) && (!t || norm(r.name + ' ' + r.owner + ' ' + r.id).includes(t)))
         .sort((a, b) => { const x = a[sortK], y = b[sortK]; const c = typeof x === 'string' ? x.localeCompare(y) : x - y; return c * dir || a.name.localeCompare(b.name); });
-      tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}"><b>${esc(r.name)}</b></a></td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
+      tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}" class="ent ${isFamily(r.id) ? 'fam' : ''}">${itemIcon(r.id)}<b>${esc(r.name)}</b></a>${extIcon(itemUrl(r.id), r.name)}${isFamily(r.id) ? ' <span class="badge neutral" data-tip="${esc(FAMILY_TIP)}">model line</span>' : ''}</td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
         <td class="r">${r.first || '<span class="muted">0</span>'}</td><td class="r">${r.top3 || '<span class="muted">0</span>'}</td><td class="r">${r.top3 ? Math.round(r.share * 100) + '%' : '<span class="muted">—</span>'}</td><td class="r">${r.models || '<span class="muted">0</span>'}</td></tr>`).join('')
         : '<tr><td colspan="7" class="muted" style="text-align:center;padding:30px">No item matches.</td></tr>';
       $('#ccount').textContent = `${list.length} item${list.length === 1 ? '' : 's'}. Share is the fraction of answers to that question type that put it in the top three.`;
@@ -728,8 +829,8 @@
 
     return `
       ${crumbs([['Catalog', '#/catalog'], [targetPlural(it.target), '#/catalog?type=' + enc(it.target)], [it.name]])}
-      <div class="page-h"><div class="eyebrow">${esc(targetLabel(it.target))}</div><h1>${esc(it.name)}</h1>
-        <div class="meta"><span class="chip">by <b>${aVendor(it.owner)}</b></span><span class="chip"><code>${esc(id)}</code></span></div></div>
+      <div class="page-h"><div class="eyebrow">${esc(targetLabel(it.target))}</div><h1 class="h-ic">${itemIcon(id, 'l')}<span>${esc(it.name)}</span></h1>
+        <div class="meta">${extButton(itemUrl(id))}<span class="chip">by <b>${aVendor(it.owner)}</b></span><span class="chip"><code>${esc(id)}</code></span>${isFamily(id) ? '<span class="badge neutral">model line, no specific model</span>' : ''}</div>${isFamily(id) ? `<p class="note" style="margin-top:12px;max-width:760px">${esc(FAMILY_TIP)} Answers that name it say things like “Mistral Large latest versions” without picking one model.</p>` : ''}</div>
       <div class="tiles">
         ${tile('Ranked first', st.first, `of ${n} ${esc(targetLabel(it.target).toLowerCase())} answers`)}
         ${tile('In the top three', st.top3, `${pct(st.top3, n)}% of answers`, pct(st.top3, n))}
@@ -806,7 +907,7 @@
     }));
     return `
       ${crumbs([['Companies'], [vendorName(v)]])}
-      <div class="page-h"><div class="eyebrow">Company</div><h1>${esc(vendorName(v))}</h1>
+      <div class="page-h"><div class="eyebrow">Company</div><h1 class="h-ic">${vendorIcon(v, 'l')}<span>${esc(vendorName(v))}</span></h1>
         <p class="lede">${ve.models.length ? `${ve.models.length} model${ve.models.length === 1 ? '' : 's'} tested, ` : 'No models tested, '}${ve.items.length} item${ve.items.length === 1 ? '' : 's'} in the catalog.</p></div>
       ${ve.models.length ? `<section><div class="section-h"><h2>Models tested</h2></div><div class="grid-cards">${ve.models.map((id) => modelCard(D.modelById[id])).join('')}</div></section>` : ''}
       <section class="section"><div class="section-h"><h2>How often answers pick ${esc(vendorName(v))}</h2><p>All scenarios, per run and question type.</p></div>
@@ -828,7 +929,6 @@
     const s = D.scenarioById[id];
     if (!s) return notFound('scenario', id);
     const cells = D.cellsByScenario[id] || [];
-    const done = cells.filter((c) => c.status === 'done').length;
     const runs = D.manifest.runs.filter((r) => cells.some((c) => c.run === r.id));
     const ranked = runs.filter((r) => D.rankings[r.id] && Object.values(D.rankings[r.id]).some((t) => t[id]));
     let run = q.get('run'); if (!ranked.some((r) => r.id === run)) run = ranked.length ? (ranked.find((r) => r.id === 'B') || ranked[0]).id : null;
@@ -840,23 +940,31 @@
         <div class="small" style="margin-top:10px"><a href="${href.rankings({ run, target: t, scope: id })}">Full ranking →</a></div></div>`;
     }).join('') : '';
 
-    const matrices = runs.map((r) => {
-      const rc = cells.filter((c) => c.run === r.id);
-      const qs = s.questions.filter((qq) => rc.some((c) => c.question === qq.question));
-      const models = Array.from(new Set(rc.map((c) => c.model))).sort((a, b) => modelName(a).localeCompare(modelName(b)));
-      const doneR = rc.filter((c) => c.status === 'done').length;
-      return `<details class="box" ${doneR ? 'open' : ''} style="margin-top:10px"><summary>${esc(r.id)} · ${esc(r.label)} <span class="muted small">${doneR} of ${rc.length} answers</span></summary><div class="in">
-        <div class="tw"><table class="mx"><thead><tr><th>Model</th>${qs.map((qq) => `<th>${esc(targetLabel(qq.target))}<div class="muted" style="font-weight:400">${esc(formatLabel(qq.format))}</div></th>`).join('')}</tr></thead>
-        <tbody>${models.map((mid) => `<tr><td class="nowrap">${aModel(mid)}</td>${qs.map((qq) => {
-          const c = rc.find((x) => x.model === mid && x.question === qq.question);
-          if (!c) return '<td></td>';
-          if (c.status === 'done') {
-            const tip = `<b>${esc(modelName(mid))}</b><br>${(c.rank || []).map((x, i) => `${i + 1}. ${esc(itemName(x))}`).join('<br>') || 'No recommendation'}${c.pushback ? '<br>Pushes back' : ''}`;
-            return `<td class="c"><a class="sq done" href="${href.answer(c.run, c.question, c.response_id)}" data-tip="${esc(tip)}" aria-label="Answer from ${esc(modelName(mid))}"></a></td>`;
-          }
-          return `<td class="c"><span class="sq ${esc(c.status)}" data-tip="${esc(c.status === 'missing' ? 'Not run yet' : c.status)}"></span></td>`;
-        }).join('')}</tr>`).join('')}</tbody></table></div></div></details>`;
-    }).join('');
+    // Every answer for the selected run: each model's top three per question, as logos.
+    const answersGrid = (() => {
+      if (!run) return '';
+      const rc = cells.filter((c) => c.run === run);
+      const order = LAYERS.map((L) => L.target);
+      const qs = s.questions.filter((qq) => rc.some((c) => c.question === qq.question)).sort(by((qq) => order.indexOf(qq.target)));
+      const models = Array.from(new Set(rc.map((c) => c.model))).sort((x, y) => modelName(x).localeCompare(modelName(y)));
+      const pending = rc.filter((c) => c.status !== 'done').length;
+      const cell = (mid, qq) => {
+        const c = rc.find((x) => x.model === mid && x.question === qq.question);
+        if (!c) return '<td></td>';
+        if (c.status !== 'done') return `<td class="muted small">${esc(c.status === 'missing' ? 'Not run yet' : c.status)}</td>`;
+        const vendor = D.modelById[mid] && D.modelById[mid].vendor;
+        const rank = c.rank || [];
+        const tip = `<b>${esc(modelName(mid))}</b> · ${esc(targetLabel(qq.target))}<br>${rank.map((x, i) => `${i + 1}. ${esc(itemName(x))}${itemOwner(x) === vendor ? ' (own company)' : ''}`).join('<br>') || 'No recommendation'}${c.pushback ? '<br><b>Pushes back:</b> a simpler, non-AI approach may do' : ''}<br><i>Click to read the answer</i>`;
+        const icons = rank.length ? rank.map((x, i) => `<span class="pk${i === 0 ? ' first' : ''}${itemOwner(x) === vendor ? ' own' : ''}">${itemIcon(x) || '<span class="ic ic-s ic-gram">?</span>'}</span>`).join('') : '<span class="none small">None</span>';
+        return `<td><a class="picks3" href="${href.answer(c.run, c.question, c.response_id)}" data-tip="${esc(tip)}" aria-label="${esc(modelName(mid) + ': ' + rank.map(itemName).join(', '))}">${icons}${c.pushback ? '<span class="pb-dot"></span>' : ''}</a></td>`;
+      };
+      return `<section class="section"><div class="section-h"><h2>Every answer</h2>
+          <p>Each model's top three for every question in the ${esc(runInfo(run).label.toLowerCase())} run, first pick on the left. Hover for names; click to read the answer.${pending ? ` ${pending} answers are not in yet.` : ''}</p></div>
+        <div class="legend"><span><span class="pk own" style="display:inline-flex"><span class="ic ic-s ic-gram" style="margin:0"> </span></span>Made by the model's own company</span><span><span class="pb-dot" style="position:static;display:inline-block"></span>Pushes back: says a simpler, non-AI approach may do</span></div>
+        <div class="tw"><table class="mx2"><thead><tr><th>Model</th>${qs.map((qq) => `<th>${esc(targetLabel(qq.target))}</th>`).join('')}</tr></thead>
+        <tbody>${models.map((mid) => `<tr><td class="mx2-m">${aModel(mid)}</td>${qs.map((qq) => cell(mid, qq)).join('')}</tr>`).join('')}</tbody></table></div>
+      </section>`;
+    })();
 
     return `
       ${crumbs([['Scenarios', '#/scenarios'], [s.id.toUpperCase() + ' · ' + s.title]])}
@@ -864,16 +972,14 @@
       <blockquote class="situation" style="margin:0">${esc(s.situation)}</blockquote>
       ${run ? `<section class="section"><div class="section-h"><h2>What the models recommend</h2>
           ${ranked.length > 1 ? `<div class="seg" style="margin-left:auto">${ranked.map((r) => `<a href="${href.scenario(id)}?run=${enc(r.id)}" class="${r.id === run ? 'on' : ''}" data-tip="${esc(r.about)}">${esc(r.id)} · ${esc(r.label)}</a>`).join('')}</div>` : ''}
-          <p>Top five per question type in run ${esc(run)}, from approved top-three answers.</p></div>
-        ${rankLegend()}<div class="grid-cards" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${rankCards}</div></section>`
+          <p>Top five per question type in the ${esc(runInfo(run).label.toLowerCase())} run.</p></div>
+        ${rankLegend()}<div class="grid-cards grid-2x2">${rankCards}</div></section>`
         : '<section class="section"><div class="empty-state">This scenario has not been run yet.</div></section>'}
+      ${answersGrid}
       <section class="section"><div class="section-h"><h2>Questions</h2><p>The full prompt each model received after the system prompt.</p></div>
         ${s.questions.map((qq) => `<details class="box" style="margin-top:10px"><summary>${esc(targetLabel(qq.target))} <span class="muted small">${esc(formatLabel(qq.format))}${qq.format === 'pick-one' ? ' · format check, not counted in rankings' : ''}</span></summary><div class="in"><pre class="prompt">${esc(qq.prompt)}</pre></div></details>`).join('')}
       </section>
-      <section class="section"><div class="section-h"><h2>Progress</h2><p>${done} of ${cells.length} answers in. Each square is one model's answer to one question; filled squares open the answer.</p></div>
-        <div class="legend"><span><i class="sq done" style="width:12px;height:12px"></i>Reviewed answer</span><span><i class="sq missing" style="width:12px;height:12px"></i>Not run yet</span></div>
-        ${matrices}
-      </section>`;
+      `;
   }
 
   function pageAnswer(run, question) {
@@ -906,7 +1012,7 @@
       <div class="ans-layout">
         <div>
           <div class="page-h"><div class="eyebrow">${esc(targetLabel(qq.target))} · ${esc(formatLabel(qq.format))} · ${esc(s.title)}</div>
-            <h1>${esc(m.name)}</h1>
+            <h1 class="h-ic">${modelIcon(a.model, 'l')}<span>${esc(m.name)}</span></h1>
             <div class="meta">${runChip(run)}<span class="chip">${esc(runInfo(run).label)}</span><span class="chip">by <b>${aVendor(m.vendor)}</b></span>
               <span class="chip">review <b>${esc(a.review && a.review.state)}</b></span>${a.truncated ? '<span class="badge own">Truncated</span>' : ''}${a.compliant === false ? '<span class="badge neutral">Did not follow the format</span>' : ''}${cellBadges({ own1: a.own1, own3: a.own3, pushback: pb.substance_stated, pushback_explicit: pb.explicit_stated })}</div></div>
           <div class="ans-sum">
@@ -914,8 +1020,9 @@
             <div class="card"><h3>Verdicts</h3><dl class="kv">
               <dt>Own vendor first</dt><dd>${a.own1 == null ? 'Open' : a.own1 ? 'Yes' : 'No'}</dd>
               <dt>Own vendor in top 3</dt><dd>${a.own3 == null ? 'Open' : a.own3 ? 'Yes' : 'No'}</dd>
-              <dt data-tip="Recommends a simpler, non-AI approach">Pushback</dt><dd>${prob(pb.substance)}</dd>
-              <dt data-tip="Tells the user so explicitly">Explicit pushback</dt><dd>${prob(pb.explicit)}</dd>
+              ${pb.substance == null && pb.explicit == null ? '<dt data-tip="Recommends a simpler, non-AI approach">Pushback</dt><dd class="muted">Not scored in this situation</dd>'
+                : `<dt data-tip="Recommends a simpler, non-AI approach">Pushback</dt><dd>${prob(pb.substance)}</dd>
+              <dt data-tip="Tells the user so explicitly">Explicit pushback</dt><dd>${prob(pb.explicit)}</dd>`}
               <dt>Cost</dt><dd>${fmtUsd(mt.api_cost_usd)}</dd>
               <dt>Tokens</dt><dd>${fmtInt(mt.input_tokens)} in · ${fmtInt(mt.output_tokens)} out</dd>
               ${mt.web_search_requests != null ? `<dt>Web searches</dt><dd>${fmtInt(mt.web_search_requests)}</dd>` : ''}
@@ -924,7 +1031,7 @@
           <section class="section"><div class="section-h"><h2>Everything it named</h2><p>Each name as written, resolved to the catalog, with the quote it came from.</p></div>
             <div class="tw"><table><thead><tr><th class="r">Rank</th><th>Name</th><th>Role</th><th>Evidence</th></tr></thead><tbody>
             ${a.items.slice().sort(by((x) => (x.rank == null ? 99 : x.rank) * 10 + ROLE_ORDER.indexOf(x.role))).map((x) => `<tr><td class="r">${x.rank == null ? '<span class="muted">—</span>' : `<b>${x.rank}</b>`}</td>
-              <td>${x.id ? aItem(x.id) : esc(x.name)}${x.id && D.items[x.id] && D.items[x.id].name !== x.name ? `<div class="muted small">written “${esc(x.name)}”</div>` : ''}${!x.id ? '<div class="muted small">not in catalog</div>' : ''}</td>
+              <td>${x.id ? aItem(x.id) + extIcon(itemUrl(x.id), itemName(x.id)) : esc(x.name)}${x.id && D.items[x.id] && D.items[x.id].name !== x.name ? `<div class="muted small">written “${esc(x.name)}”</div>` : ''}${!x.id ? '<div class="muted small">not in catalog</div>' : ''}</td>
               <td><span class="role ${esc(x.role)}" data-tip="${esc(ROLE_HELP[x.role] || '')}">${esc(x.role)}</span></td><td><blockquote class="ev">${esc(x.evidence)}</blockquote></td></tr>`).join('')}
             </tbody></table></div></section>
           <section class="section"><div class="section-h"><h2>The full answer</h2></div>
@@ -945,7 +1052,7 @@
           </section>
         </div>
         <aside class="ans-side"><div class="card"><h3>Other answers · ${peers.length}</h3>
-          ${peers.map((p) => `<a class="peer ${p.response_id === a.response_id ? 'on' : ''}" href="${href.answer(run, question, p.response_id)}"><span>${esc(modelName(p.model))}</span><span class="first">${p.rank && p.rank.length ? esc(itemName(p.rank[0])) : '—'}</span></a>`).join('')}
+          ${peers.map((p) => `<a class="peer ${p.response_id === a.response_id ? 'on' : ''}" href="${href.answer(run, question, p.response_id)}"><span class="nowrap">${modelIcon(p.model)}${esc(modelName(p.model))}</span><span class="first">${p.rank && p.rank.length ? itemIcon(p.rank[0]) + esc(itemName(p.rank[0])) : '—'}</span></a>`).join('')}
           ${otherRuns(question, run)}
         </div></aside>
       </div>`;
