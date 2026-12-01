@@ -43,7 +43,25 @@ Search (press `/`) covers models, catalog items, companies and scenarios.
 - `assets/app.js`: data loading, search, routing and every page
 - `assets/style.css`: styles, light and dark themes
 
-After editing either asset, bump the `?v=` number on its link in `index.html` so browsers fetch the new copy.
+- `assets/icons.js`: which brand icon each company, model family, provider, framework and cloud gets
+- `assets/icons/`: the icon files, downloaded by `tools/fetch_icons.py`
+
+After editing an asset, bump the `?v=` number on its link in `index.html` so browsers fetch the new copy.
+
+## Icons
+
+Brand logos come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT) and
+[Simple Icons](https://simpleicons.org) (CC0), copied into `assets/icons/` so the site does not depend on another CDN.
+Logos are trademarks of their owners and are used only to identify them. Anything without a logo gets a monogram tile.
+
+When a new export brings a new company or framework, add it to `assets/icons.js`, then run:
+
+```sh
+python3 tools/fetch_icons.py
+```
+
+The script downloads only the missing icons from pinned package versions and rejects any file that is not a plain
+SVG. It also warns about colour logos that would vanish in dark mode.
 
 Answer Markdown is rendered with [marked](https://marked.js.org) and sanitised with
 [DOMPurify](https://github.com/cure53/DOMPurify), both loaded from jsDelivr. Without them, answers fall back to plain
