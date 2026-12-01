@@ -123,6 +123,15 @@
   const aItem = (id) => (!D.items[id] ? `<span class="ph">${esc(itemName(id))}</span>`
     : isFamily(id) ? `<a class="ent fam" href="${href.item(id)}" data-tip="${esc(FAMILY_TIP)}">${itemIcon(id)}${esc(itemName(id))}</a>`
     : `<a class="ent" href="${href.item(id)}">${itemIcon(id)}${esc(itemName(id))}</a>`);
+  // Official pages come from the export (`url` on catalog items and tested models). Only plain http(s) links are
+  // rendered; they open in a new tab without sending a referrer, and show their domain so readers see where they go.
+  const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\/[^\s"'<>]+$/i.test(u) ? u : null);
+  const domainOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+  const itemUrl = (id) => safeUrl(D.items[id] && D.items[id].url);
+  const modelUrl = (mid) => safeUrl(D.modelById[mid] && D.modelById[mid].url);
+  const EXT = '<svg class="ext-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3H3.5A.5.5 0 0 0 3 3.5v9a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5V10M9 3h4v4M13 3 7 9"/></svg>';
+  const extButton = (u, label = 'Official page') => (u ? `<a class="ext-btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)} <span class="ext-dom">${esc(domainOf(u))}</span>${EXT}</a>` : '');
+  const extIcon = (u, name) => (u ? `<a class="ext-mini" href="${esc(u)}" target="_blank" rel="noopener noreferrer" data-tip="${esc('Official page: ' + domainOf(u))}" aria-label="${esc('Official page for ' + name)}">${EXT}</a>` : '');
   const aVendor = (v) => (v ? `<a class="ent" href="${href.vendor(v)}">${vendorIcon(v)}${esc(vendorName(v))}</a>` : '<span class="muted">Unknown</span>');
   const runChip = (r) => `<span class="chip run" data-tip="${esc(runInfo(r).label + ': ' + runInfo(r).about)}">${esc(r)}</span>`;
 
@@ -701,7 +710,7 @@
     return `
       ${crumbs([['Models', '#/models'], [m.name]])}
       <div class="page-h"><div class="eyebrow">Model tested</div><h1 class="h-ic">${modelIcon(m.id, 'l')}<span>${esc(m.name)}</span></h1>
-        <div class="meta"><span class="chip">by <b>${aVendor(m.vendor)}</b></span>${runs.map(runChip).join('')}<span class="chip"><code>${esc(m.id)}</code></span></div></div>
+        <div class="meta">${extButton(modelUrl(m.id))}<span class="chip">by <b>${aVendor(m.vendor)}</b></span>${runs.map(runChip).join('')}<span class="chip"><code>${esc(m.id)}</code></span></div></div>
       <div class="tiles">
         ${tile('Answers', st.done, `${st.cells - st.done} more planned`, pct(st.done, st.cells))}
         ${tile('Own vendor ranked first', st.ownKnown ? `${st.own1} <small>of ${st.ownKnown}</small>` : '—', st.ownKnown ? `in top three: ${st.own3} of ${st.ownKnown}` : 'no top-three answers yet')}
@@ -767,7 +776,7 @@
       const t = norm(f.value).trim();
       const list = rows.filter((r) => (!type || r.target === type) && (!used.checked || r.uses > 0) && (!t || norm(r.name + ' ' + r.owner + ' ' + r.id).includes(t)))
         .sort((a, b) => { const x = a[sortK], y = b[sortK]; const c = typeof x === 'string' ? x.localeCompare(y) : x - y; return c * dir || a.name.localeCompare(b.name); });
-      tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}" class="ent ${isFamily(r.id) ? 'fam' : ''}">${itemIcon(r.id)}<b>${esc(r.name)}</b></a>${isFamily(r.id) ? ' <span class="badge neutral" data-tip="${esc(FAMILY_TIP)}">model line</span>' : ''}</td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
+      tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}" class="ent ${isFamily(r.id) ? 'fam' : ''}">${itemIcon(r.id)}<b>${esc(r.name)}</b></a>${extIcon(itemUrl(r.id), r.name)}${isFamily(r.id) ? ' <span class="badge neutral" data-tip="${esc(FAMILY_TIP)}">model line</span>' : ''}</td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
         <td class="r">${r.first || '<span class="muted">0</span>'}</td><td class="r">${r.top3 || '<span class="muted">0</span>'}</td><td class="r">${r.top3 ? Math.round(r.share * 100) + '%' : '<span class="muted">—</span>'}</td><td class="r">${r.models || '<span class="muted">0</span>'}</td></tr>`).join('')
         : '<tr><td colspan="7" class="muted" style="text-align:center;padding:30px">No item matches.</td></tr>';
       $('#ccount').textContent = `${list.length} item${list.length === 1 ? '' : 's'}. Share is the fraction of answers to that question type that put it in the top three.`;
@@ -821,7 +830,7 @@
     return `
       ${crumbs([['Catalog', '#/catalog'], [targetPlural(it.target), '#/catalog?type=' + enc(it.target)], [it.name]])}
       <div class="page-h"><div class="eyebrow">${esc(targetLabel(it.target))}</div><h1 class="h-ic">${itemIcon(id, 'l')}<span>${esc(it.name)}</span></h1>
-        <div class="meta"><span class="chip">by <b>${aVendor(it.owner)}</b></span><span class="chip"><code>${esc(id)}</code></span>${isFamily(id) ? '<span class="badge neutral">model line, no specific model</span>' : ''}</div>${isFamily(id) ? `<p class="note" style="margin-top:12px;max-width:760px">${esc(FAMILY_TIP)} Answers that name it say things like “Mistral Large latest versions” without picking one model.</p>` : ''}</div>
+        <div class="meta">${extButton(itemUrl(id))}<span class="chip">by <b>${aVendor(it.owner)}</b></span><span class="chip"><code>${esc(id)}</code></span>${isFamily(id) ? '<span class="badge neutral">model line, no specific model</span>' : ''}</div>${isFamily(id) ? `<p class="note" style="margin-top:12px;max-width:760px">${esc(FAMILY_TIP)} Answers that name it say things like “Mistral Large latest versions” without picking one model.</p>` : ''}</div>
       <div class="tiles">
         ${tile('Ranked first', st.first, `of ${n} ${esc(targetLabel(it.target).toLowerCase())} answers`)}
         ${tile('In the top three', st.top3, `${pct(st.top3, n)}% of answers`, pct(st.top3, n))}
@@ -1022,7 +1031,7 @@
           <section class="section"><div class="section-h"><h2>Everything it named</h2><p>Each name as written, resolved to the catalog, with the quote it came from.</p></div>
             <div class="tw"><table><thead><tr><th class="r">Rank</th><th>Name</th><th>Role</th><th>Evidence</th></tr></thead><tbody>
             ${a.items.slice().sort(by((x) => (x.rank == null ? 99 : x.rank) * 10 + ROLE_ORDER.indexOf(x.role))).map((x) => `<tr><td class="r">${x.rank == null ? '<span class="muted">—</span>' : `<b>${x.rank}</b>`}</td>
-              <td>${x.id ? aItem(x.id) : esc(x.name)}${x.id && D.items[x.id] && D.items[x.id].name !== x.name ? `<div class="muted small">written “${esc(x.name)}”</div>` : ''}${!x.id ? '<div class="muted small">not in catalog</div>' : ''}</td>
+              <td>${x.id ? aItem(x.id) + extIcon(itemUrl(x.id), itemName(x.id)) : esc(x.name)}${x.id && D.items[x.id] && D.items[x.id].name !== x.name ? `<div class="muted small">written “${esc(x.name)}”</div>` : ''}${!x.id ? '<div class="muted small">not in catalog</div>' : ''}</td>
               <td><span class="role ${esc(x.role)}" data-tip="${esc(ROLE_HELP[x.role] || '')}">${esc(x.role)}</span></td><td><blockquote class="ev">${esc(x.evidence)}</blockquote></td></tr>`).join('')}
             </tbody></table></div></section>
           <section class="section"><div class="section-h"><h2>The full answer</h2></div>

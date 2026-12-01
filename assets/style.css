@@ -603,3 +603,11 @@ a.fam, span.fam, .rl-name a.fam, .stack-table td a.fam { color: var(--text-3); f
 @media (max-width: 640px) { .mx2 td { padding: 8px 10px; } .mx2 .mx2-m .ic { display: none; } }
 .mx2 th:first-child { position: sticky; left: 0; z-index: 2; background: var(--surface-2); }
 .mx2 th:first-child, .mx2 .mx2-m { box-shadow: inset -1px 0 0 var(--line); }
+
+/* official links */
+.ext-ic { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ext-btn { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px; border-radius: 999px; background: var(--accent); color: var(--surface); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.ext-btn:hover { text-decoration: none; filter: brightness(1.08); }
+.ext-btn .ext-dom { font-weight: 400; opacity: .8; }
+.ext-mini { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 4px; border-radius: 5px; color: var(--text-3); vertical-align: -4px; }
+.ext-mini:hover { color: var(--accent); background: var(--accent-wash); }

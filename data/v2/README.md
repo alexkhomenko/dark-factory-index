@@ -13,14 +13,15 @@ All files are UTF-8 JSON. The site needs no computation: counts and verdicts are
 | `grid.json` | at start | One cell per run × question × model, including questions not run yet. The progress grid. |
 | `scenarios.json` | at start | Scenario cards in importance order, with every question's full prompt. |
 | `models.json` | at start | Model cards: every configuration a model actually ran with. |
-| `catalog.json` | at start | Item id → display name, question type, owning company and `granularity`. Resolves every id in `rank`. |
+| `catalog.json` | at start | Item id → display name, question type, owning company, `granularity` and `url` (the item's official page: the vendor's page for that model, framework or service, or the official Hugging Face card for open weights; `null` where there is none, e.g. "no framework"). Resolves every id in `rank`. |
 | `rankings.json` | at start | Precomputed rankings, vendor counts, own-vendor counts and pushback counts. |
 | `answers/{run}/{question}.json` | on click | Every exported answer to one question in one run, with full text and evidence. |
 
 ## Identifiers
 
-- **run**: `A`, `B`, `C` (labels and descriptions in `manifest.runs`). A: bare API. B: native web search plus a fixed
-  date in the system prompt. C: other participants, bare API.
+- **run**: `A`, `B` (labels and descriptions in `manifest.runs`). A: bare model API, no search and no date. B: native
+  web search plus a fixed date in the system prompt. A site run can gather several benchmark conditions that ask the
+  same questions the same way (`manifest.runs[].conditions`); run A includes the models without native search.
 - **question**: e.g. `s3-support-triage-low-budget-provider-top-three`, i.e. scenario, situation slug, question type and format.
   `scenarios.json` lists them; grid cells also carry `scenario`, `target` and `format` split out.
 - **target** (question type): `provider`, `model`, `framework`, `infrastructure`; display labels in `manifest.targets`.
@@ -88,7 +89,8 @@ top-three questions only:
 
 ## models.json
 
-`[{id, name, vendor, runs, configurations}]`. Each configuration is one exact setup the model ran with, taken from the frozen
+`[{id, name, vendor, url, runs, configurations}]`. `url` is the model's official page (as in `catalog.json`), or `null`.
+Each configuration is one exact setup the model ran with, taken from the frozen
 run plan: `key`, `adapter`, `route` (serving route when not the vendor's own API, e.g. Vertex), `profile`, `context_limit`,
 `search` (native web search on), `parameters`, `pricing` (USD per million tokens or per request), `pricing_source` and
 `source_sha256` (hash of the configuration file).
