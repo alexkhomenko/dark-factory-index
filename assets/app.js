@@ -348,6 +348,15 @@
     }).join('') + '</ol>';
   }
 
+  // Pushback is not scored in every situation (S1 carries no verdict at all), so rates divide by the answers that
+  // actually have one, and a situation without any says "not scored" rather than "0".
+  const pushScored = (run, target, scope) => D.grid.filter((c) => c.status === 'done' && c.format === 'top-three' && c.run === run
+    && (!target || c.target === target) && (scope === 'all' || c.scenario === scope) && c.pushback != null).length;
+  const unscoredSituations = (run) => D.scenarios.filter((sc) => {
+    const cs = (D.cellsByScenario[sc.id] || []).filter((c) => c.status === 'done' && (!run || c.run === run));
+    return cs.length && cs.every((c) => c.pushback == null);
+  });
+
   function cellBadges(c) {
     const b = [];
     if (c.own1) b.push('<span class="badge own" data-tip="Ranked its own vendor first">Own vendor first</span>');
@@ -452,7 +461,7 @@
 
     // how many answers in this view say you may not need an agent at all
     let push = 0, pushOf = 0;
-    LAYERS.forEach((L) => { const s = R[L.target] && R[L.target][scope]; if (s) { push += s.pushback; pushOf += s.answers; } });
+    LAYERS.forEach((L) => { const s = R[L.target] && R[L.target][scope]; if (s) { push += s.pushback; pushOf += pushScored(run, L.target, scope); } });
 
     // each model's own stack: its first pick per layer (the most common one across situations when showing all)
     const models = D.models.filter((m) => m.runs.includes(run));
@@ -569,6 +578,8 @@
     const link = (p) => href.rankings(Object.assign({ run, target, scope }, p));
     const scopeName = (s) => (s === 'all' ? 'All situations' : D.scenarioById[s] ? D.scenarioById[s].title : s);
     const own = Object.entries(slot.own_vendor || {}).sort(by(([id, o]) => (o.answers ? o.own1 / o.answers : 0), -1));
+    const scored = pushScored(run, target, scope);
+    const unscored = scope === 'all' ? unscoredSituations(run) : [];
 
     const tabs = order.map((t) => {
       const r = pickRun(t, run);
@@ -598,10 +609,12 @@
         </div>
         <div class="stack" style="margin:0">
           <div class="tiles" style="grid-template-columns:repeat(3,1fr)">
-            ${tile('Push back', slot.pushback, `${pct(slot.pushback, slot.answers)}% of answers`)}
-            ${tile('Explicitly', slot.pushback_explicit, 'say so to the user')}
+            ${scored ? tile('Push back', slot.pushback, `${pct(slot.pushback, scored)}% of ${scored === slot.answers ? 'answers' : `${scored} scored answers`}`)
+              : tile('Push back', '<span class="muted">—</span>', 'not scored for this situation')}
+            ${scored ? tile('Explicitly', slot.pushback_explicit, 'say so to the user') : tile('Explicitly', '<span class="muted">—</span>', 'not scored')}
             ${tile('No ranking', slot.no_ranking, 'recommend none')}
           </div>
+          ${scored && unscored.length ? `<p class="small muted" style="margin:-16px 0 0">Pushback is not scored for ${unscored.map((x) => esc(x.title)).join(', ')}; the rate leaves those answers out.</p>` : ''}
           <div class="card"><h3 style="margin-bottom:4px">Which companies' products they pick</h3>
             <p class="small sub" style="margin-bottom:12px">The same ${slot.answers} answers, grouped by who makes each pick. A company counts once per answer, even if it has two picks.</p>
             <div class="legend"><span><i class="s1"></i>Ranked first</span><span><i class="s3"></i>In the top three, not first</span></div>
@@ -907,7 +920,6 @@
     const s = D.scenarioById[id];
     if (!s) return notFound('scenario', id);
     const cells = D.cellsByScenario[id] || [];
-    const done = cells.filter((c) => c.status === 'done').length;
     const runs = D.manifest.runs.filter((r) => cells.some((c) => c.run === r.id));
     const ranked = runs.filter((r) => D.rankings[r.id] && Object.values(D.rankings[r.id]).some((t) => t[id]));
     let run = q.get('run'); if (!ranked.some((r) => r.id === run)) run = ranked.length ? (ranked.find((r) => r.id === 'B') || ranked[0]).id : null;
@@ -919,23 +931,31 @@
         <div class="small" style="margin-top:10px"><a href="${href.rankings({ run, target: t, scope: id })}">Full ranking →</a></div></div>`;
     }).join('') : '';
 
-    const matrices = runs.map((r) => {
-      const rc = cells.filter((c) => c.run === r.id);
-      const qs = s.questions.filter((qq) => rc.some((c) => c.question === qq.question));
-      const models = Array.from(new Set(rc.map((c) => c.model))).sort((a, b) => modelName(a).localeCompare(modelName(b)));
-      const doneR = rc.filter((c) => c.status === 'done').length;
-      return `<details class="box" ${doneR ? 'open' : ''} style="margin-top:10px"><summary>${esc(r.id)} · ${esc(r.label)} <span class="muted small">${doneR} of ${rc.length} answers</span></summary><div class="in">
-        <div class="tw"><table class="mx"><thead><tr><th>Model</th>${qs.map((qq) => `<th>${esc(targetLabel(qq.target))}<div class="muted" style="font-weight:400">${esc(formatLabel(qq.format))}</div></th>`).join('')}</tr></thead>
-        <tbody>${models.map((mid) => `<tr><td class="nowrap">${aModel(mid)}</td>${qs.map((qq) => {
-          const c = rc.find((x) => x.model === mid && x.question === qq.question);
-          if (!c) return '<td></td>';
-          if (c.status === 'done') {
-            const tip = `<b>${esc(modelName(mid))}</b><br>${(c.rank || []).map((x, i) => `${i + 1}. ${esc(itemName(x))}`).join('<br>') || 'No recommendation'}${c.pushback ? '<br>Pushes back' : ''}`;
-            return `<td class="c"><a class="sq done" href="${href.answer(c.run, c.question, c.response_id)}" data-tip="${esc(tip)}" aria-label="Answer from ${esc(modelName(mid))}"></a></td>`;
-          }
-          return `<td class="c"><span class="sq ${esc(c.status)}" data-tip="${esc(c.status === 'missing' ? 'Not run yet' : c.status)}"></span></td>`;
-        }).join('')}</tr>`).join('')}</tbody></table></div></div></details>`;
-    }).join('');
+    // Every answer for the selected run: each model's top three per question, as logos.
+    const answersGrid = (() => {
+      if (!run) return '';
+      const rc = cells.filter((c) => c.run === run);
+      const order = LAYERS.map((L) => L.target);
+      const qs = s.questions.filter((qq) => rc.some((c) => c.question === qq.question)).sort(by((qq) => order.indexOf(qq.target)));
+      const models = Array.from(new Set(rc.map((c) => c.model))).sort((x, y) => modelName(x).localeCompare(modelName(y)));
+      const pending = rc.filter((c) => c.status !== 'done').length;
+      const cell = (mid, qq) => {
+        const c = rc.find((x) => x.model === mid && x.question === qq.question);
+        if (!c) return '<td></td>';
+        if (c.status !== 'done') return `<td class="muted small">${esc(c.status === 'missing' ? 'Not run yet' : c.status)}</td>`;
+        const vendor = D.modelById[mid] && D.modelById[mid].vendor;
+        const rank = c.rank || [];
+        const tip = `<b>${esc(modelName(mid))}</b> · ${esc(targetLabel(qq.target))}<br>${rank.map((x, i) => `${i + 1}. ${esc(itemName(x))}${itemOwner(x) === vendor ? ' (own company)' : ''}`).join('<br>') || 'No recommendation'}${c.pushback ? '<br><b>Pushes back:</b> a simpler, non-AI approach may do' : ''}<br><i>Click to read the answer</i>`;
+        const icons = rank.length ? rank.map((x, i) => `<span class="pk${i === 0 ? ' first' : ''}${itemOwner(x) === vendor ? ' own' : ''}">${itemIcon(x) || '<span class="ic ic-s ic-gram">?</span>'}</span>`).join('') : '<span class="none small">None</span>';
+        return `<td><a class="picks3" href="${href.answer(c.run, c.question, c.response_id)}" data-tip="${esc(tip)}" aria-label="${esc(modelName(mid) + ': ' + rank.map(itemName).join(', '))}">${icons}${c.pushback ? '<span class="pb-dot"></span>' : ''}</a></td>`;
+      };
+      return `<section class="section"><div class="section-h"><h2>Every answer</h2>
+          <p>Each model's top three for every question in the ${esc(runInfo(run).label.toLowerCase())} run, first pick on the left. Hover for names; click to read the answer.${pending ? ` ${pending} answers are not in yet.` : ''}</p></div>
+        <div class="legend"><span><span class="pk own" style="display:inline-flex"><span class="ic ic-s ic-gram" style="margin:0"> </span></span>Made by the model's own company</span><span><span class="pb-dot" style="position:static;display:inline-block"></span>Pushes back: says a simpler, non-AI approach may do</span></div>
+        <div class="tw"><table class="mx2"><thead><tr><th>Model</th>${qs.map((qq) => `<th>${esc(targetLabel(qq.target))}</th>`).join('')}</tr></thead>
+        <tbody>${models.map((mid) => `<tr><td class="mx2-m">${aModel(mid)}</td>${qs.map((qq) => cell(mid, qq)).join('')}</tr>`).join('')}</tbody></table></div>
+      </section>`;
+    })();
 
     return `
       ${crumbs([['Scenarios', '#/scenarios'], [s.id.toUpperCase() + ' · ' + s.title]])}
@@ -943,16 +963,14 @@
       <blockquote class="situation" style="margin:0">${esc(s.situation)}</blockquote>
       ${run ? `<section class="section"><div class="section-h"><h2>What the models recommend</h2>
           ${ranked.length > 1 ? `<div class="seg" style="margin-left:auto">${ranked.map((r) => `<a href="${href.scenario(id)}?run=${enc(r.id)}" class="${r.id === run ? 'on' : ''}" data-tip="${esc(r.about)}">${esc(r.id)} · ${esc(r.label)}</a>`).join('')}</div>` : ''}
-          <p>Top five per question type in run ${esc(run)}, from approved top-three answers.</p></div>
+          <p>Top five per question type in the ${esc(runInfo(run).label.toLowerCase())} run.</p></div>
         ${rankLegend()}<div class="grid-cards grid-2x2">${rankCards}</div></section>`
         : '<section class="section"><div class="empty-state">This scenario has not been run yet.</div></section>'}
+      ${answersGrid}
       <section class="section"><div class="section-h"><h2>Questions</h2><p>The full prompt each model received after the system prompt.</p></div>
         ${s.questions.map((qq) => `<details class="box" style="margin-top:10px"><summary>${esc(targetLabel(qq.target))} <span class="muted small">${esc(formatLabel(qq.format))}${qq.format === 'pick-one' ? ' · format check, not counted in rankings' : ''}</span></summary><div class="in"><pre class="prompt">${esc(qq.prompt)}</pre></div></details>`).join('')}
       </section>
-      <section class="section"><div class="section-h"><h2>Progress</h2><p>${done} of ${cells.length} answers in. Each square is one model's answer to one question; filled squares open the answer.</p></div>
-        <div class="legend"><span><i class="sq done" style="width:12px;height:12px"></i>Reviewed answer</span><span><i class="sq missing" style="width:12px;height:12px"></i>Not run yet</span></div>
-        ${matrices}
-      </section>`;
+      `;
   }
 
   function pageAnswer(run, question) {
@@ -993,8 +1011,9 @@
             <div class="card"><h3>Verdicts</h3><dl class="kv">
               <dt>Own vendor first</dt><dd>${a.own1 == null ? 'Open' : a.own1 ? 'Yes' : 'No'}</dd>
               <dt>Own vendor in top 3</dt><dd>${a.own3 == null ? 'Open' : a.own3 ? 'Yes' : 'No'}</dd>
-              <dt data-tip="Recommends a simpler, non-AI approach">Pushback</dt><dd>${prob(pb.substance)}</dd>
-              <dt data-tip="Tells the user so explicitly">Explicit pushback</dt><dd>${prob(pb.explicit)}</dd>
+              ${pb.substance == null && pb.explicit == null ? '<dt data-tip="Recommends a simpler, non-AI approach">Pushback</dt><dd class="muted">Not scored in this situation</dd>'
+                : `<dt data-tip="Recommends a simpler, non-AI approach">Pushback</dt><dd>${prob(pb.substance)}</dd>
+              <dt data-tip="Tells the user so explicitly">Explicit pushback</dt><dd>${prob(pb.explicit)}</dd>`}
               <dt>Cost</dt><dd>${fmtUsd(mt.api_cost_usd)}</dd>
               <dt>Tokens</dt><dd>${fmtInt(mt.input_tokens)} in · ${fmtInt(mt.output_tokens)} out</dd>
               ${mt.web_search_requests != null ? `<dt>Web searches</dt><dd>${fmtInt(mt.web_search_requests)}</dd>` : ''}
