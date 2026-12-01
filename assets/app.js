@@ -549,31 +549,50 @@
     </a>`;
   }
 
+  // Rankings: the question is the primary choice; situation and run are filters under it.
+  const QUESTION_H = {
+    framework: 'Which agent framework would they build with?',
+    model: 'Which model would they build on?',
+    provider: 'Which provider would serve the model?',
+    infrastructure: 'Which cloud would it run on?',
+  };
   function pageRankings(q) {
     const runs = D.manifest.runs.map((r) => r.id).filter((r) => D.rankings[r]);
-    let run = q.get('run'); if (!runs.includes(run)) run = runs.includes('B') ? 'B' : runs[0];
-    const targets = Object.keys(D.manifest.targets).filter((t) => D.rankings[run][t]);
-    let target = q.get('target'); if (!targets.includes(target)) target = targets[0];
+    const order = LAYERS.map((L) => L.target).filter((t) => runs.some((r) => D.rankings[r][t]));
+    let target = q.get('target'); if (!order.includes(target)) target = order[0];
+    const runsFor = (t) => runs.filter((r) => D.rankings[r][t]);
+    const pickRun = (t, wanted) => (runsFor(t).includes(wanted) ? wanted : runsFor(t).includes('B') ? 'B' : runsFor(t)[0]);
+    const run = pickRun(target, q.get('run'));
     const scopes = Object.keys(D.rankings[run][target]);
     let scope = q.get('scope'); if (!scopes.includes(scope)) scope = 'all';
     const slot = D.rankings[run][target][scope];
     const link = (p) => href.rankings(Object.assign({ run, target, scope }, p));
-    const scopeName = (s) => (s === 'all' ? 'All scenarios' : s.toUpperCase() + ' · ' + (D.scenarioById[s] ? D.scenarioById[s].title : ''));
-
-    const allTargets = Object.keys(D.manifest.targets);
+    const scopeName = (s) => (s === 'all' ? 'All situations' : D.scenarioById[s] ? D.scenarioById[s].title : s);
     const own = Object.entries(slot.own_vendor || {}).sort(by(([id, o]) => (o.answers ? o.own1 / o.answers : 0), -1));
 
+    const tabs = order.map((t) => {
+      const r = pickRun(t, run);
+      const sl = D.rankings[r][t][scope] || D.rankings[r][t].all;
+      const top = stackPicks(sl)[0];
+      const role = (LAYERS.find((L) => L.target === t) || {}).role || '';
+      return `<a role="tab" aria-selected="${t === target}" class="qtab ${t === target ? 'on' : ''}" href="${link({ target: t, run: r })}">
+        <span class="qtab-l">${esc(targetLabel(t))}</span><span class="qtab-r">${esc(role)}</span>
+        <span class="qtab-top">${top ? `${itemIcon(top.id)}${esc(itemName(top.id))}` : '<span class="muted">No pick</span>'}</span></a>`;
+    }).join('');
+
     return `
-      <div class="page-h"><div class="eyebrow">Rankings</div><h1>${esc(targetPlural(target))}</h1>
-        <p class="lede">${esc(runInfo(run).label)}: ${esc(runInfo(run).about)} Counted over approved answers to top-three questions; scored 3 / 2 / 1 for first, second and third.</p></div>
-      <div class="controls">
-        <div class="ctl"><span class="lbl">Run</span><div class="seg">${runs.map((r) => `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).about)}">${esc(r)} · ${esc(runInfo(r).label)}</a>`).join('')}</div></div>
-        <div class="ctl"><span class="lbl">Question</span><div class="seg">${allTargets.map((t) => `<a href="${link({ target: t })}" class="${t === target ? 'on' : ''} ${D.rankings[run][t] ? '' : 'off'}">${esc(targetLabel(t))}</a>`).join('')}</div></div>
-        <div class="ctl"><span class="lbl">Scenario</span><div class="seg">${scopes.map((s) => `<a href="${link({ scope: s })}" class="${s === scope ? 'on' : ''}" data-tip="${esc(scopeName(s))}">${s === 'all' ? 'All' : esc(s.toUpperCase())}</a>`).join('')}</div></div>
+      <div class="page-h"><div class="eyebrow">Rankings</div><h1>${esc(QUESTION_H[target] || targetPlural(target))}</h1></div>
+      <div class="qtabs" role="tablist" aria-label="Question">${tabs}</div>
+      <div class="filters">
+        <div class="ctl"><span class="lbl">Situation</span><div class="chips">${scopes.map((s) => `<a href="${link({ scope: s })}" class="${s === scope ? 'on' : ''}" ${s !== 'all' && D.scenarioById[s] ? `data-tip="${esc(D.scenarioById[s].tests)}"` : ''}>${esc(scopeName(s))}</a>`).join('')}</div></div>
+        <div class="ctl"><span class="lbl">Run</span><div class="seg">${runs.map((r) => runsFor(target).includes(r)
+          ? `<a href="${link({ run: r })}" class="${r === run ? 'on' : ''}" data-tip="${esc(runInfo(r).about)}">${esc(runInfo(r).label)}</a>`
+          : `<span class="dis" data-tip="${esc(runInfo(r).label)} did not ask this question. ${esc(runInfo(r).about)}">${esc(runInfo(r).label)}</span>`).join('')}</div></div>
+        <p class="filters-note">${esc(runInfo(run).label)} run: ${esc(runInfo(run).about)} Counted over approved top-three answers, scored 3 / 2 / 1 for first, second and third.</p>
       </div>
       <div class="grid2">
         <div class="card">
-          <div class="card-h"><h3>${esc(scopeName(scope))}</h3><span class="muted small">${slot.answers} answers</span></div>
+          <div class="card-h"><h3>${esc(targetPlural(target))} · ${esc(scopeName(scope))}</h3><span class="muted small">${slot.answers} answers</span></div>
           ${rankLegend()}
           ${rankingList(slot, { run, target })}
         </div>
