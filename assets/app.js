@@ -623,7 +623,7 @@
             ${scored ? tile('Explicitly', slot.pushback_explicit, 'say so to the user') : tile('Explicitly', '<span class="muted">—</span>', 'not scored')}
             ${tile('No ranking', slot.no_ranking, 'recommend none')}
           </div>
-          ${scored && unscored.length ? `<p class="small muted" style="margin:-16px 0 0">Pushback is not scored for ${unscored.map((x) => esc(x.title)).join(', ')}; the rate leaves those answers out.</p>` : ''}
+          ${scored && unscored.length ? `<p class="small muted" style="margin:10px 0 0">Pushback is not scored for ${unscored.map((x) => esc(x.title)).join(', ')}; the rate leaves those answers out.</p>` : ''}
           <div class="card"><h3 style="margin-bottom:4px">Which companies' products they pick</h3>
             <p class="small sub" style="margin-bottom:12px">The same ${slot.answers} answers, grouped by who makes each pick. A company counts once per answer, even if it has two picks.</p>
             <div class="legend"><span><i class="s1"></i>Ranked first</span><span><i class="s3"></i>In the top three, not first</span></div>
@@ -755,14 +755,15 @@
         <p class="lede">${Object.keys(D.items).length} catalog items, the names answers are resolved against. Counts are over approved top-three answers in every run.</p></div>
       <div class="controls">
         <input class="filter" id="cf" type="search" placeholder="Filter by name or company…" value="${esc(text)}" aria-label="Filter catalog">
-        <div class="seg" id="ctype">${['', ...targets].map((t) => `<button type="button" data-v="${t}" class="${t === type ? 'on' : ''}">${t ? esc(targetLabel(t)) : 'All'} <span class="muted">${count(t)}</span></button>`).join('')}</div>
+        <div class="seg" id="ctype">${['', ...targets].map((t) => `<button type="button" data-v="${t}" class="${t === type ? 'on' : ''}">${t ? esc(targetLabel(t)) : 'All'} <span class="muted n">${count(t)}</span></button>`).join('')}</div>
         <label class="check"><input type="checkbox" id="cused" ${onlyUsed ? 'checked' : ''}> Only items models picked</label>
       </div>
+      <p class="small sub" style="margin:0 0 10px" id="ccount" role="status"></p>
       <div class="tw"><table id="ctable">
         <thead><tr><th class="sortable" data-k="name">Name</th><th class="sortable" data-k="target">Type</th><th class="sortable" data-k="owner">Company</th>
           <th class="sortable r" data-k="first">1st</th><th class="sortable r sorted" data-k="top3">Top 3</th><th class="sortable r" data-k="share">Share</th><th class="sortable r" data-k="models">Models</th></tr></thead>
         <tbody></tbody></table></div>
-      <p class="small muted" style="margin-top:10px" id="ccount"></p>`;
+      <p class="small muted" style="margin-top:10px">Share is the fraction of answers to that question type that put it in the top three.</p>`;
   }
   function mountCatalog() {
     const f = $('#cf'), used = $('#cused'), tb = $('#ctable tbody');
@@ -774,12 +775,20 @@
     });
     function draw() {
       const t = norm(f.value).trim();
-      const list = rows.filter((r) => (!type || r.target === type) && (!used.checked || r.uses > 0) && (!t || norm(r.name + ' ' + r.owner + ' ' + r.id).includes(t)))
+      const matches = rows.filter((r) => !t || norm(r.name + ' ' + r.owner + ' ' + r.id).includes(t));
+      const shown = matches.filter((r) => !used.checked || r.uses > 0);
+      const ofType = (rs, v) => rs.filter((r) => !v || r.target === v);
+      // Never-picked items sort to the bottom, so these counts are what shows that the checkbox did something.
+      $$('#ctype button').forEach((b) => { $('.n', b).textContent = ofType(shown, b.dataset.v).length; });
+      const list = ofType(shown, type)
         .sort((a, b) => { const x = a[sortK], y = b[sortK]; const c = typeof x === 'string' ? x.localeCompare(y) : x - y; return c * dir || a.name.localeCompare(b.name); });
       tb.innerHTML = list.length ? list.map((r) => `<tr><td><a href="${href.item(r.id)}" class="ent ${isFamily(r.id) ? 'fam' : ''}">${itemIcon(r.id)}<b>${esc(r.name)}</b></a>${extIcon(itemUrl(r.id), r.name)}${isFamily(r.id) ? ' <span class="badge neutral" data-tip="${esc(FAMILY_TIP)}">model line</span>' : ''}</td><td class="sub">${esc(targetLabel(r.target))}</td><td>${aVendor(r.ownerId)}</td>
         <td class="r">${r.first || '<span class="muted">0</span>'}</td><td class="r">${r.top3 || '<span class="muted">0</span>'}</td><td class="r">${r.top3 ? Math.round(r.share * 100) + '%' : '<span class="muted">—</span>'}</td><td class="r">${r.models || '<span class="muted">0</span>'}</td></tr>`).join('')
         : '<tr><td colspan="7" class="muted" style="text-align:center;padding:30px">No item matches.</td></tr>';
-      $('#ccount').textContent = `${list.length} item${list.length === 1 ? '' : 's'}. Share is the fraction of answers to that question type that put it in the top three.`;
+      const total = ofType(matches, type).length, hidden = total - list.length;
+      const never = hidden || list.filter((r) => !r.uses).length;
+      $('#ccount').textContent = `Showing ${list.length} of ${total} item${total === 1 ? '' : 's'}`
+        + (never ? ` · ${never} that no model picked ${never === 1 ? 'is' : 'are'} ${hidden ? 'hidden' : 'included'}` : '');
       const p = new URLSearchParams(); if (f.value) p.set('q', f.value); if (type) p.set('type', type); if (!used.checked) p.set('all', '1');
       history.replaceState(null, '', '#/catalog' + (p.toString() ? '?' + p : ''));
     }
