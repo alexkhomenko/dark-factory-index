@@ -623,7 +623,7 @@
             ${scored ? tile('Explicitly', slot.pushback_explicit, 'say so to the user') : tile('Explicitly', '<span class="muted">—</span>', 'not scored')}
             ${tile('No ranking', slot.no_ranking, 'recommend none')}
           </div>
-          ${scored && unscored.length ? `<p class="small muted" style="margin:-16px 0 0">Pushback is not scored for ${unscored.map((x) => esc(x.title)).join(', ')}; the rate leaves those answers out.</p>` : ''}
+          ${scored && unscored.length ? `<p class="small muted" style="margin:10px 0 0">Pushback is not scored for ${unscored.map((x) => esc(x.title)).join(', ')}; the rate leaves those answers out.</p>` : ''}
           <div class="card"><h3 style="margin-bottom:4px">Which companies' products they pick</h3>
             <p class="small sub" style="margin-bottom:12px">The same ${slot.answers} answers, grouped by who makes each pick. A company counts once per answer, even if it has two picks.</p>
             <div class="legend"><span><i class="s1"></i>Ranked first</span><span><i class="s3"></i>In the top three, not first</span></div>
