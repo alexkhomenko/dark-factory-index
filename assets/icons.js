@@ -8,6 +8,8 @@
 window.ADB_ICONS = {
   // colour logos that also use the text colour: fetched as a light and a dark copy (<name>.svg, <name>.dark.svg)
   themed: ['lobe:aws-color', 'lobe:kimi-color'],
+  // marks used by the site's own links, not by the data
+  site: { github: 'si:github' },
   // company (catalog owner or model vendor) -> icon
   vendors: {
     openai: 'lobe:openai', anthropic: 'lobe:anthropic', google: 'lobe:google-color', meta: 'lobe:meta-color',

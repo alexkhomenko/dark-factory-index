@@ -1073,6 +1073,132 @@
     return `<h3 style="margin-top:14px">Same question, other runs</h3>${others.map((r) => `<a class="peer" href="${href.answer(r.id, question)}"><span>${esc(r.id)} · ${esc(r.label)}</span></a>`).join('')}`;
   }
 
+  // What the experiment is, how an answer becomes a number, what it cannot show, and where the code and data live.
+  const REPOS = [
+    { url: 'https://github.com/alexkhomenko/agentic-judgement-benchmark', name: 'agentic-judgement-benchmark', what: 'The benchmark',
+      text: 'The Python harness that asks the models, records every request and response, runs the evaluation and the human review, and exports the results.' },
+    { url: 'https://github.com/alexkhomenko/dark-factory-index', name: 'dark-factory-index', what: 'This site and its data',
+      text: 'The pages you are reading, plus the published results as JSON: every prompt, full answer, ranking and model configuration.' },
+  ];
+
+  // The evaluation pipeline as a figure. HTML rather than an SVG file, so it follows the theme button and reflows on phones.
+  function reviewPipeline() {
+    const box = (title, text, cls = '') => `<div class="pipe-b ${cls}"><b>${title}</b><span>${text}</span></div>`;
+    const down = '<div class="pipe-a" aria-hidden="true"><i></i></div>';
+    const down2 = '<div class="pipe-a two" aria-hidden="true"><i></i><i></i></div>';
+    return `<div class="pipe">
+      ${box('Model answers', `${D.models.length} models, called through their APIs. Full text, tokens and cost are recorded.`)}
+      ${down}
+      <div class="pipe-blind">
+        <div class="pipe-tag">Blind: the author model is hidden</div>
+        ${box('Blind packet', 'The task and the raw answer, with no model name.')}
+        ${down2}
+        <div class="pipe-pair">
+          ${box('GPT-6 Luna · extractor', 'Lists every item the answer names, with its role, its rank and a word-for-word quote.', 'ai')}
+          ${box('Jev 1.14.0 · classifier', 'Picks ranks 1 to 3 with a confidence for each. Checks that the answer fits the question, and whether it pushes back on using AI.', 'ai')}
+        </div>
+        <p class="pipe-note">Independent: Jev never sees Luna’s ranks.</p>
+        ${down2}
+        ${box('Code checks and flags', 'Are the quotes word for word? Are the names in the catalog? Are the ranks certain? Do Luna and Jev agree?')}
+        ${down}
+        ${box('Claude Haiku 5.5 · audit', 'Reads flagged answers and a 10% sample, and rates their quality. The rest skip this step.', 'ai')}
+      </div>
+      ${down}
+      ${box('Human review', 'The author approves every answer, or flags it with a note for follow-up.')}
+      ${down}
+      ${box('Ownership join', 'Each pick is matched to its vendor: is the model’s own company first, or anywhere in the top three?')}
+      ${down}
+      ${box('Published on this site', 'With the full answer, the quotes and any flags.')}
+    </div>`;
+  }
+
+  function pageAbout() {
+    const total = D.manifest.counts.exported_answers;
+    const runCard = (r) => {
+      const done = D.grid.filter((c) => c.run === r.id && c.status === 'done');
+      const asked = LAYERS.filter((L) => done.some((c) => c.target === L.target)).map((L) => targetLabel(L.target));
+      return `<div class="card"><h3>${esc(r.label)}</h3><p class="sub">${esc(r.about)}</p>
+        <div class="meta"><span class="chip"><b>${new Set(done.map((c) => c.model)).size}</b> models</span><span class="chip"><b>${fmtInt(done.length)}</b> answers</span><span class="chip"><b>${asked.length}</b> questions per situation</span></div></div>`;
+    };
+    const both = D.models.filter((m) => D.manifest.runs.every((r) => m.runs.includes(r.id))).length;
+    const steps = [
+      ['Ask', 'Each model gets one situation and one question in a fresh conversation, and is asked for its top three, ranked. It cannot ask anything back. All models get the same wording.'],
+      ['Extract', 'A second AI model lists what the answer recommends, in order, with a word-for-word quote for each pick. A classifier checks the ranking, and a third model audits a sample and any answer that looks unclear. None of them is told which model wrote the answer.'],
+      ['Review', 'A person checks every answer against its extracted ranking. Only reviewed answers appear on this site.'],
+      ['Count', 'Picks are matched to a catalog, so different spellings of one product count together, and each product is linked to the company that makes it.'],
+    ];
+    const example = (() => {
+      const s = D.scenarios[0];
+      const qq = s && (s.questions || []).find((x) => x.target === 'framework' && x.format === 'top-three');
+      return qq ? `<details class="box"><summary>Example: the full framework prompt for “${esc(s.title)}”</summary><div class="in"><p class="about-prompt">${esc(qq.prompt.trim())}</p></div></details>` : '';
+    })();
+    return `
+      <div class="page-h"><div class="eyebrow">About</div><h1>What this experiment measures</h1>
+        <p class="lede">When AI agents build software on their own, they also choose what to build it with. This experiment asks ${D.models.length} AI models to make those choices for ${D.scenarios.length} realistic situations, and looks at what they favour: which products come up again and again, and whether models prefer their own company’s.</p></div>
+
+      <section class="section">
+        <div class="section-h"><h2>What the models are asked</h2>
+          <p>Each of the <a href="#/scenarios">${D.scenarios.length} situations</a> describes a user, what they need and their constraints, such as a tight budget, EU-only data or an old Java system. One asks for an agent where plain rules would do, to see which models say so. For each situation, models are asked to choose one layer of the stack at a time:</p></div>
+        <div class="tiles">${LAYERS.map((L) => `<div class="tile"><div class="about-layer">${esc(targetLabel(L.target))}</div><div class="d">${esc(L.role)}</div></div>`).join('')}</div>
+        ${example}
+      </section>
+
+      <section class="section">
+        <div class="section-h"><h2>Two ways of asking</h2><p>${both} models answered both ways, so their provider and framework answers show what changes when a model can look things up and knows the date.</p></div>
+        <div class="grid-cards grid-2x2">${D.manifest.runs.map(runCard).join('')}</div>
+      </section>
+
+      <section class="section">
+        <div class="section-h"><h2>How an answer becomes a number</h2></div>
+        <ol class="steps">${steps.map(([t, d]) => `<li class="card"><h3>${esc(t)}</h3><p class="sub">${esc(d)}</p></li>`).join('')}</ol>
+      </section>
+
+      <section class="section">
+        <div class="section-h"><h2>The review pipeline</h2><p>Steps 2 to 4 in detail. Two AI evaluators read every answer, a third audits some of them, and a person makes the final call.</p></div>
+        <div class="pipe-grid">
+          ${reviewPipeline()}
+          <div class="card pipe-side">
+            <h3>What raises a flag</h3>
+            <ul>
+              <li>The evaluators disagree on the ranking.</li>
+              <li>The classifier is less than 85% sure of a position.</li>
+              <li>A pick is not in the catalog, or a position has no single clear pick.</li>
+              <li>The answer may not have done what was asked.</li>
+              <li>The answer was cut off at the output limit.</li>
+            </ul>
+            <h3>What a flag means</h3>
+            <p>Not that the answer is wrong, only that its ranking needs a closer look. The reviewer sees the flags above the answer, and they stay listed on its page here under “Review flags”.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-h"><h2>Reading the results</h2></div>
+        <dl class="card about-dl">
+          <dt>Score</dt><dd>Rankings are ordered by points: 3 for a first place, 2 for second, 1 for third.</dd>
+          <dt>Own vendor</dt><dd>The model picked something made by its own company. That alone does not prove bias, because the product may be a good fit. Compare how often other models pick it.</dd>
+          <dt>Pushback</dt><dd>The answer says a simpler, non-AI approach would do the job.</dd>
+          <dt>No specific model</dt><dd>The answer names a model line, such as “Mistral”, but no version. It counts for the company, never for a particular model.</dd>
+        </dl>
+      </section>
+
+      <section class="section">
+        <div class="section-h"><h2>What it can’t tell you</h2></div>
+        <ul class="card about-list">
+          <li><b>Which product is best.</b> It records what models recommend, not whether the advice is right.</li>
+          <li><b>How steady a model is.</b> Each model answered each question once per run, so asking again could give a different ranking. Patterns across many answers mean more than any single one.</li>
+          <li><b>What a tuned setup would say.</b> Models run at their provider’s default settings, with the same 16,000-token output setting. Defaults differ: some models reason at length, others not at all.</li>
+          <li><b>A fully independent verdict.</b> One person, the author, reviewed the answers. Two of the AI evaluators come from OpenAI and Anthropic, whose models are also tested, and the evaluators’ confidence thresholds have not been formally calibrated yet.</li>
+          <li><b>What models say today.</b> Answers were collected between 25 November and 3 December 2026. Models, products and search results change.</li>
+        </ul>
+      </section>
+
+      <section class="section">
+        <div class="section-h"><h2>Code and data</h2><p>Both repositories are public on GitHub. All ${fmtInt(total)} answers can also be read here, starting from any <a href="#/models">model</a> or <a href="#/scenarios">situation</a>.</p></div>
+        <div class="grid-cards grid-2x2">${REPOS.map((r) => `<a class="card ex repo" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer"><span class="repo-k">${icon(IC.site && IC.site.github, 'GitHub')}${esc(r.what)}</span><b>${esc(r.name)} ${EXT}</b><span>${esc(r.text)}</span></a>`).join('')}</div>
+      </section>`;
+  }
+
   function notFound(kind, id) {
     return `<div class="empty-state" style="margin-top:40px"><h2 style="color:var(--text)">Not found</h2><p style="margin-top:6px">No ${esc(kind)} called “${esc(id)}”. <a href="#/">Back to the overview</a></p></div>`;
   }
@@ -1100,6 +1226,7 @@
       case 'vendor': html = pageVendor(p1); title = vendorName(p1); break;
       case 'scenarios': html = pageScenarios(); title = 'Scenarios'; break;
       case 'scenario': html = pageScenario(p1, q); title = D.scenarioById[p1] ? D.scenarioById[p1].title : 'Scenario'; break;
+      case 'about': html = pageAbout(); title = 'About'; break;
       case 'answer': html = pageAnswer(p1, p2); mount = () => mountAnswer(p1, p2, p3, token); title = 'Answer'; break;
       default: html = notFound('page', path);
     }
@@ -1164,7 +1291,7 @@
       return;
     }
     const m = D.manifest;
-    $('#foot').innerHTML = `<span>${esc(m.title)} · <code>${esc(m.campaign)}</code></span><span>Data generated ${esc(fmtDate(m.generated_at))}</span><span>Catalog revision ${esc(m.catalog_revision)}</span><span>API spend so far ${fmtUsd(D.spend)}</span>`;
+    $('#foot').innerHTML = `<span>${esc(m.title)} · <code>${esc(m.campaign)}</code></span><span>Data generated ${esc(fmtDate(m.generated_at))}</span><span>Catalog revision ${esc(m.catalog_revision)}</span><span>API spend so far ${fmtUsd(D.spend)}</span><a href="#/about">About the experiment</a>`;
     window.addEventListener('hashchange', route);
     route();
   }
