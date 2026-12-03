@@ -33,6 +33,7 @@ get the new data straight away.
 | `#/catalog`, `#/item/{id}` | Every recommendable item; one item's standing, who ranks it, and every quote that names it |
 | `#/vendor/{id}` | A company's tested models, catalog items and how often answers pick it |
 | `#/scenarios`, `#/scenario/{id}` | Situation, prompts, per-scenario rankings and a progress grid |
+| `#/about` | What the experiment measures, how answers are evaluated, its limits, links to both repositories |
 | `#/answer/{run}/{question}/{response}` | One full answer with its ranking, extracted items, evidence and provenance |
 
 Search (press `/`) covers models, catalog items, companies and scenarios.
