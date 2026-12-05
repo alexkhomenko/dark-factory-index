@@ -1,3 +1,6 @@
+> **This repository has moved to [VGTechConsulting/dark-factory-index](https://github.com/VGTechConsulting/dark-factory-index).**
+> This copy is archived and no longer maintained.
+
 # Agentic Design Bias: results site
 
 A static, searchable site over the benchmark export in `data/v2/`. It shows what AI models recommend when asked to
